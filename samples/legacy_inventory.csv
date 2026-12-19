@@ -1,0 +1,9 @@
+Legacy_ID,Item_Desc,Class,Barcode_Num,Wholesale_Cost,Retail_Price,Qty_On_Hand,Expiry,Supplier
+1001,"Paracetamol 500mg, Pack of 10",Analgesics,8901234567890,200.00,350.00,150,2027-12-01,PharmaCorp
+1002,Amoxicillin 250mg Caps,Antibiotics,,500.00,800.00,50,2025-06-15,HealthPlus
+1003,"Vitamin C 1000mg, Effervescent",Vitamins,8901111222333,1200.00,1800.00,20,,WellnessInc
+1004,Ibuprofen 400mg,Analgesics,8904444555666,300.00,500.00,0,2026-08-10,PharmaCorp
+1005,Cough Syrup Expectorant 100ml,,8907777888999,850.00,1200.00,12,2025-11-20,LiquidMeds
+1006,"Band-Aid, Standard Size",First Aid,8909999000111,50.00,100.00,500,,SafeCare
+1007,Omeprazole 20mg,Antacids,,150.00,300.00,75,2026-03-05,HealthPlus
+1008,"Hand Sanitizer, 50ml",Hygiene,8903333222111,250.00,450.00,200,2026-01-15,CleanMeds
