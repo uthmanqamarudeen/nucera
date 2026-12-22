@@ -6,7 +6,7 @@ Nucera is an offline-first desktop ERP and Point of Sale (POS) application built
 
 ## Key Features
 
-- **Point of Sale (POS):** High-speed checkout with barcode scanning, cart hold/resume, line-item percentage discounts, multi-tender payment methods (`Cash`, `POS/Card`, `Transfer`, `HMO`), and native silent thermal receipt printing.
+- **Point of Sale (POS):** High-speed checkout with barcode scanning, cart hold/resume, percentage or flat discounts (capped at 10%), multi-tender payment methods (`Cash`, `POS/Card`, `Transfer`, `HMO`), and native silent thermal receipt printing.
 - **FEFO Inventory & Procurement:** Multi-batch drug tracking using First-Expired-First-Out (FEFO) stock deduction on sales, supplier directory, purchase order creation/receiving, bulk CSV product import with column mapping, and PDF inventory export.
 - **HMO & Insurance Reconciliation:** Manage HMO providers, payment terms, credit sales ledgers, and pending/received reimbursement tracking.
 - **Clinical CRM & Loyalty:** Patient directory, prescription logs, clinical consultation notes, and automatic POS loyalty point accumulation.
@@ -25,7 +25,7 @@ Nucera is an offline-first desktop ERP and Point of Sale (POS) application built
 | **Desktop Runtime** | Electron 31, Node.js, `electron-vite` |
 | **Frontend** | React 18, React Router 6, Tailwind CSS, Framer Motion, Lucide Icons |
 | **Charts & Exports** | Recharts, jsPDF, jsPDF-AutoTable, PapaParse |
-| **Database & Security** | `better-sqlite3-multiple-ciphers`, AES-256-CBC license verification, V8 bytecode & JS obfuscation on build |
+| **Database & Security** | `better-sqlite3-multiple-ciphers`, Ed25519 (`NC2.`) asymmetric license verification (with optional legacy AES-256-CBC fallback), V8 bytecode & JS obfuscation on build |
 | **Packaging** | `electron-builder` (Windows NSIS installer) |
 
 ---
@@ -73,6 +73,13 @@ cp .env.example .env
 ```
 
 > If `.env` is omitted, the app uses built-in demo defaults for local development.
+
+### Licensing Architecture
+- Nucera derives a 16-character Hardware ID (HWID) from Windows CIM system identifiers (`Win32_BaseBoard`, `Win32_Processor`, and `Win32_DiskDrive`) with WMIC and network MAC fallbacks.
+- **Recommended (`v2`):** Activation keys (`NC2.<payload>.<signature>`) are verified completely offline using **Ed25519 asymmetric signatures** against `MAIN_VITE_LICENSE_PUBLIC_KEY`. Only the public key is bundled in Nucera; the private signing key remains exclusively in the private **License Manager**.
+- **Legacy (`v1`):** Optional AES-256-CBC fallback verification (`MAIN_VITE_LICENSE_KEY`, `MAIN_VITE_LICENSE_IV`, `MAIN_VITE_LICENSE_SALT`). Once `MAIN_VITE_LICENSE_PUBLIC_KEY` is set, built-in demo AES defaults are disabled.
+- Expiration is always derived directly from the verified key payload (never trusted from the mutable SQLite `license_expiry` column), with basic monotonic clock-rollback detection (`last_seen_at`).
+- For security, the vendor-side **License Manager** utility used to issue production keys is maintained separately and intentionally excluded from this public repository.
 
 ### Run in Development
 
