@@ -1,4 +1,4 @@
-# PharmDesk ERP: Master Test Plan
+# Nucera ERP: Master Test Plan
 
 This document serves as the comprehensive User Acceptance Testing (UAT) plan to verify all features implemented during the massive ERP overhaul (Sprints 1 through 5).
 
