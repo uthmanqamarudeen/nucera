@@ -19,11 +19,12 @@ export default function Activation() {
 
   const handleActivate = async (e) => {
     e.preventDefault()
-    if (!activationKey || activationKey.length < 16) return toast.error('Invalid key length')
+    const trimmedKey = activationKey.trim()
+    if (!trimmedKey || trimmedKey.length < 16) return toast.error('Invalid key length')
     
     setIsActivating(true)
     try {
-      const res = await window.api.license.activate(activationKey)
+      const res = await window.api.license.activate(trimmedKey)
       if (res.success) {
         toast.success('License Activated successfully!')
         await checkLicense()
@@ -50,7 +51,7 @@ export default function Activation() {
           </div>
           <h1 className="text-2xl font-bold text-gray-900 mb-2">Activate Nucera</h1>
           <p className="text-gray-500 text-sm">
-            Your license is invalid or has expired. Please activate your software to continue.
+            {license?.error || 'Your license is invalid or has expired. Please activate your software to continue.'}
           </p>
         </div>
 
@@ -77,8 +78,8 @@ export default function Activation() {
                 type="text" 
                 value={activationKey} 
                 onChange={e => setActivationKey(e.target.value)} 
-                placeholder="Enter 16-digit key" 
-                className="w-full p-3 border border-gray-300 rounded-lg focus:border-primary outline-none font-mono tracking-wider" 
+                placeholder="Paste NC2.xxxx... or legacy license key" 
+                className="w-full p-3 border border-gray-300 rounded-lg focus:border-primary outline-none font-mono text-sm" 
               />
             </div>
             

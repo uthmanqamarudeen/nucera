@@ -130,10 +130,11 @@ export default function Settings() {
   const [isActivating, setIsActivating] = useState(false)
 
   const handleActivate = async () => {
-    if (!activationKey || activationKey.length < 16) return toast.error('Invalid key length')
+    const trimmedKey = activationKey.trim()
+    if (!trimmedKey || trimmedKey.length < 16) return toast.error('Invalid key length')
     setIsActivating(true)
     try {
-      const res = await window.api.license.activate(activationKey)
+      const res = await window.api.license.activate(trimmedKey)
       if (res.success) {
         toast.success('License Activated successfully!')
         setActivationKey('')
@@ -349,9 +350,11 @@ export default function Settings() {
                 <Key size={32} />
               </div>
               <div>
-                <h3 className="text-xl font-bold text-textPrimary">{license?.valid ? 'License Valid' : 'License Expired'}</h3>
+                <h3 className="text-xl font-bold text-textPrimary">{license?.valid ? 'License Valid' : 'License Invalid / Expired'}</h3>
                 <p className={`${license?.valid ? 'text-success' : 'text-danger'} font-medium`}>
-                  {license?.valid ? `Expires in ${license.daysRemaining} days` : 'Your license has expired. Please renew to continue using Nucera.'}
+                  {license?.valid
+                    ? `Expires in ${license.daysRemaining} days${license.expiryDate ? ` (${license.expiryDate})` : ''}${license.plan ? ` · ${license.plan.toUpperCase()}` : ''}`
+                    : (license?.error || 'Your license has expired. Please renew to continue using Nucera.')}
                 </p>
               </div>
             </div>
@@ -368,7 +371,7 @@ export default function Settings() {
               
               <div>
                 <label className="block text-sm font-semibold text-textPrimary mb-1">Enter New License Key</label>
-                <input type="text" value={activationKey} onChange={e => setActivationKey(e.target.value)} placeholder="XXXX-XXXX-XXXX-XXXX" className="w-full p-3 border border-gray-300 rounded-lg focus:border-primary outline-none font-mono" />
+                <input type="text" value={activationKey} onChange={e => setActivationKey(e.target.value)} placeholder="Paste NC2.xxxx... or legacy license key" className="w-full p-3 border border-gray-300 rounded-lg focus:border-primary outline-none font-mono text-sm" />
               </div>
               
               <button disabled={isActivating} onClick={handleActivate} className="w-full py-3 bg-accent text-white rounded-lg hover:bg-emerald-600 transition-colors font-bold shadow-sm disabled:opacity-50">
