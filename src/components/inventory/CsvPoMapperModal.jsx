@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { X, ArrowRight, CheckCircle, AlertTriangle, Search } from 'lucide-react'
+import { X, ArrowRight, CheckCircle, AlertTriangle } from 'lucide-react'
 import Papa from 'papaparse'
 import toast from 'react-hot-toast'
 
@@ -354,12 +354,12 @@ export default function CsvPoMapperModal({ isOpen, onClose, file, products, onCo
           <div className="p-4 border-t border-border bg-gray-50 flex justify-between items-center">
             <button onClick={onClose} className="px-4 py-2 font-bold text-textMuted hover:text-textPrimary transition-colors">Cancel</button>
             
-            {step === 1 && <button onClick={handleProcessMapping} className="px-6 py-2 bg-primary text-white rounded hover:bg-blue-900 font-bold shadow-sm transition-colors">Process Matches</button>}
+            {step === 1 && <button onClick={handleProcessMapping} className="px-6 py-2 bg-primary text-white rounded hover:bg-accent font-bold shadow-sm transition-colors">Process Matches</button>}
             
             {step === 2 && (
               <div className="flex gap-3">
                 <button onClick={() => setStep(1)} className="px-4 py-2 font-bold text-textMuted hover:text-textPrimary transition-colors">Back</button>
-                <button onClick={handleReconcileComplete} className="px-6 py-2 bg-primary text-white rounded hover:bg-blue-900 font-bold shadow-sm transition-colors">Next: Preview</button>
+                <button onClick={handleReconcileComplete} className="px-6 py-2 bg-primary text-white rounded hover:bg-accent font-bold shadow-sm transition-colors">Next: Preview</button>
               </div>
             )}
 

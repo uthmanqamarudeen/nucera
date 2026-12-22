@@ -1,4 +1,5 @@
-import { NavLink } from 'react-router-dom'
+import { useState, useEffect } from 'react'
+import { NavLink, useLocation } from 'react-router-dom'
 import { 
   LayoutDashboard, 
   ShoppingCart, 
@@ -17,13 +18,32 @@ import logo from '../../assets/logo.png'
 
 export default function Sidebar() {
   const { user, logout } = useAuth()
+  const location = useLocation()
+  const [alertCount, setAlertCount] = useState(0)
+
+  useEffect(() => {
+    async function loadAlertCount() {
+      try {
+        if (window.api?.db) {
+          const [exp, stock] = await Promise.all([
+            window.api.db.getExpiryAlerts(),
+            window.api.db.getStockAlerts()
+          ])
+          setAlertCount((exp?.length || 0) + (stock?.length || 0))
+        }
+      } catch {
+        // Ignore badge load error
+      }
+    }
+    loadAlertCount()
+  }, [location.pathname])
   
   const adminLinks = [
     { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
     { to: '/pos', icon: ShoppingCart, label: 'Point of Sale' },
     { to: '/inventory', icon: Package, label: 'Inventory' },
     { to: '/patients', icon: HeartPulse, label: 'Clinical & CRM' },
-    { to: '/alerts', icon: Bell, label: 'Alerts', badge: 0 },
+    { to: '/alerts', icon: Bell, label: 'Alerts', badge: alertCount },
     { to: '/reports', icon: BarChart2, label: 'Reports' },
     { to: '/hmo', icon: Building2, label: 'HMO Management' },
     { to: '/settings', icon: Settings, label: 'Settings' },
@@ -32,7 +52,7 @@ export default function Sidebar() {
   const cashierLinks = [
     { to: '/pos', icon: ShoppingCart, label: 'Point of Sale' },
     { to: '/patients', icon: HeartPulse, label: 'Clinical & CRM' },
-    { to: '/alerts', icon: Bell, label: 'Alerts', badge: 0 },
+    { to: '/alerts', icon: Bell, label: 'Alerts', badge: alertCount },
     { to: '/hmo', icon: Building2, label: 'HMO Management' },
   ]
 
@@ -88,7 +108,7 @@ export default function Sidebar() {
                 pharmacyName: settings?.pharmacy_name || 'Pharmacy',
                 address: settings?.pharmacy_address || '',
                 phone: settings?.pharmacy_phone || '',
-                pcn: settings?.pharmacy_pcn || '',
+                pcn: settings?.pcn_number || '',
                 cashierName: user.name,
                 date: new Date().toLocaleDateString(),
                 time: new Date().toLocaleTimeString(),

@@ -50,7 +50,7 @@ export default function Inventory() {
       title: 'Delete Product',
       message: `Are you sure you want to delete ${name}?`,
       onConfirm: async () => {
-        setConfirmModal({ ...confirmModal, isOpen: false })
+        setConfirmModal(prev => ({ ...prev, isOpen: false }))
         try {
           await window.api.db.deleteProduct(id)
           toast.success('Product archived successfully')
@@ -227,7 +227,7 @@ export default function Inventory() {
               type="text"
               placeholder="Search by name, generic, or barcode..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1) }}
               className="w-full pl-10 pr-4 py-2 rounded-lg border border-gray-300 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all"
             />
           </div>
@@ -377,7 +377,7 @@ export default function Inventory() {
             </div>
             <div className="p-4 border-t border-border bg-gray-50 flex justify-end gap-3">
               <button onClick={() => setShowModal(false)} className="px-4 py-2 font-bold text-textMuted hover:text-textPrimary transition-colors">Cancel</button>
-              <button type="submit" form="productForm" className="px-6 py-2 bg-primary text-white rounded hover:bg-blue-900 font-bold shadow-sm transition-colors">Save Product</button>
+              <button type="submit" form="productForm" className="px-6 py-2 bg-primary text-white rounded hover:bg-accent font-bold shadow-sm transition-colors">Save Product</button>
             </div>
             </motion.div>
           </div>

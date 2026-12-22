@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
-import { BarChart2, Download, Calendar, TrendingDown, AlertTriangle, Printer, XCircle } from 'lucide-react'
-import { formatCurrency, formatDate, getCurrencySymbol } from '../utils/formatters'
+import { BarChart2, Download, Printer, XCircle } from 'lucide-react'
+import { formatCurrency, getCurrencySymbol } from '../utils/formatters'
 import AnimatedPage from '../components/shared/AnimatedPage'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 import toast from 'react-hot-toast'
@@ -82,7 +82,7 @@ export default function Reports() {
       title: 'Void Sale',
       message: 'Are you sure you want to void this sale? This will return stock and deduct revenue.',
       onConfirm: async () => {
-        setConfirmModal({ ...confirmModal, isOpen: false })
+        setConfirmModal(prev => ({ ...prev, isOpen: false }))
         const res = await window.api.db.voidSale(sale.id, user.id)
         if (res.success) {
           toast.success('Sale voided successfully')
@@ -110,7 +110,7 @@ export default function Reports() {
           Intelligence & Analytics
         </h2>
         <div className="flex gap-3">
-          <button onClick={exportForecastPDF} className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-lg hover:bg-blue-900 transition-colors font-bold shadow-sm">
+          <button onClick={exportForecastPDF} className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-lg hover:bg-accent transition-colors font-bold shadow-sm">
             <Download size={18} />
             Export Forecast
           </button>
@@ -247,7 +247,7 @@ export default function Reports() {
                   <tr key={sale.id} className={`hover:bg-gray-50 ${sale.is_voided ? 'opacity-50' : ''}`}>
                     <td className="p-4">
                       <p className="font-bold text-textPrimary">{sale.receipt_number}</p>
-                      <p className="text-xs text-textMuted">{new Date(sale.created_at).toLocaleString()}</p>
+                      <p className="text-xs text-textMuted">{new Date(sale.created_at.includes('T') ? sale.created_at : sale.created_at.replace(' ', 'T') + 'Z').toLocaleString()}</p>
                     </td>
                     <td className="p-4 font-medium text-textPrimary">{sale.cashier_name || 'Admin'}</td>
                     <td className="p-4">
@@ -268,7 +268,7 @@ export default function Reports() {
                               settings, receipt_number: sale.receipt_number,
                               cashier_name: sale.cashier_name, payment_type: sale.payment_type,
                               items: sale.items, subtotal: sale.subtotal, discount: sale.discount,
-                              total: sale.total, patient_name: sale.patient_name, date: new Date(sale.created_at).toLocaleString()
+                              total: sale.total, patient_name: sale.patient_name, date: new Date(sale.created_at.includes('T') ? sale.created_at : sale.created_at.replace(' ', 'T') + 'Z').toLocaleString()
                             })
                             toast.success('Receipt sent to printer')
                           }}

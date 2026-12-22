@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'framer-motion'
-import { AlertTriangle, X } from 'lucide-react'
+import { AlertTriangle } from 'lucide-react'
 
 export default function ConfirmModal({ isOpen, title, message, onConfirm, onCancel, confirmText = 'Confirm', cancelText = 'Cancel', isDestructive = true }) {
   return (
@@ -41,7 +41,7 @@ export default function ConfirmModal({ isOpen, title, message, onConfirm, onCanc
                 <button
                   onClick={onConfirm}
                   className={`px-5 py-2.5 rounded-xl text-white font-bold transition-colors shadow-sm ${
-                    isDestructive ? 'bg-danger hover:bg-red-600' : 'bg-primary hover:bg-blue-600'
+                    isDestructive ? 'bg-danger hover:bg-red-600' : 'bg-primary hover:bg-accent'
                   }`}
                 >
                   {confirmText}

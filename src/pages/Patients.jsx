@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
-import { Plus, Search, HeartPulse, UserCircle, FileText } from 'lucide-react'
-import { formatCurrency, formatDate } from '../utils/formatters'
+import { HeartPulse, UserCircle, FileText } from 'lucide-react'
+import { formatDate } from '../utils/formatters'
 import { motion, AnimatePresence } from 'framer-motion'
 import toast from 'react-hot-toast'
 import AnimatedPage from '../components/shared/AnimatedPage'
@@ -246,7 +246,7 @@ export default function Patients() {
               </div>
               <div className="p-4 border-t border-border bg-gray-50 flex justify-end gap-3">
                 <button onClick={() => setShowModal(false)} className="px-4 py-2 font-bold text-textMuted hover:text-textPrimary">Cancel</button>
-                <button type="submit" form={modalType === 'patient' ? 'pForm' : modalType === 'prescription' ? 'rxForm' : 'cForm'} className="px-6 py-2 bg-primary text-white rounded hover:bg-blue-900 font-bold">Save</button>
+                <button type="submit" form={modalType === 'patient' ? 'pForm' : modalType === 'prescription' ? 'rxForm' : 'cForm'} className="px-6 py-2 bg-primary text-white rounded hover:bg-accent font-bold">Save</button>
               </div>
             </motion.div>
           </div>

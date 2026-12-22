@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Plus, Trash2, Edit, X } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { motion, AnimatePresence } from 'framer-motion'
 
@@ -98,7 +98,7 @@ export default function SuppliersTab() {
                 </div>
                 <div className="pt-4 flex justify-end gap-3">
                   <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 font-bold text-textMuted hover:text-textPrimary">Cancel</button>
-                  <button type="submit" className="px-6 py-2 bg-primary text-white rounded hover:bg-blue-900 font-bold">Save Supplier</button>
+                  <button type="submit" className="px-6 py-2 bg-primary text-white rounded hover:bg-accent font-bold">Save Supplier</button>
                 </div>
               </form>
             </motion.div>

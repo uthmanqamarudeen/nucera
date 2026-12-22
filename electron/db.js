@@ -346,17 +346,46 @@ function setupIpc() {
   })
 
   ipcMain.handle('db:addProduct', (_, product) => {
-    const stmt = db.prepare(`
+    const insertProduct = db.prepare(`
       INSERT INTO products (name, generic_name, category, barcode, cost_price, selling_price, quantity, reorder_level, expiry_date)
       VALUES (@name, @generic_name, @category, @barcode, @cost_price, @selling_price, @quantity, @reorder_level, @expiry_date)
     `)
-    return stmt.run(product)
+    const insertBatch = db.prepare(`
+      INSERT INTO product_batches (product_id, batch_number, quantity, cost_price, expiry_date)
+      VALUES (?, ?, ?, ?, ?)
+    `)
+
+    const qty = parseInt(product.quantity) || 0
+    const cost = parseFloat(product.cost_price) || 0
+    const cleanProduct = {
+      name: product.name,
+      generic_name: product.generic_name || '',
+      category: product.category || 'Others',
+      barcode: product.barcode && String(product.barcode).trim() !== '' ? String(product.barcode).trim() : null,
+      cost_price: cost,
+      selling_price: parseFloat(product.selling_price) || 0,
+      quantity: qty,
+      reorder_level: parseInt(product.reorder_level) || 10,
+      expiry_date: product.expiry_date || null
+    }
+
+    return db.transaction(() => {
+      const info = insertProduct.run(cleanProduct)
+      if (qty > 0) {
+        insertBatch.run(info.lastInsertRowid, 'INIT-' + info.lastInsertRowid, qty, cost, cleanProduct.expiry_date)
+      }
+      return info
+    })()
   })
 
   ipcMain.handle('db:bulkImportProducts', (_, products) => {
     const stmt = db.prepare(`
       INSERT INTO products (name, generic_name, category, barcode, cost_price, selling_price, quantity, reorder_level, expiry_date)
       VALUES (@name, @generic_name, @category, @barcode, @cost_price, @selling_price, @quantity, @reorder_level, @expiry_date)
+    `)
+    const insertBatch = db.prepare(`
+      INSERT INTO product_batches (product_id, batch_number, quantity, cost_price, expiry_date)
+      VALUES (?, ?, ?, ?, ?)
     `)
     const transaction = db.transaction((prods) => {
       let count = 0
@@ -367,17 +396,23 @@ function setupIpc() {
           continue
         }
         try {
-          stmt.run({
+          const qty = parseInt(p.quantity) || 0
+          const cost = parseFloat(p.cost_price) || 0
+          const expiry = p.expiry_date || null
+          const info = stmt.run({
             name: p.name,
             generic_name: p.generic_name || '',
             category: p.category || 'Others',
-            barcode: p.barcode || null,
-            cost_price: parseFloat(p.cost_price) || 0,
+            barcode: p.barcode && String(p.barcode).trim() !== '' ? String(p.barcode).trim() : null,
+            cost_price: cost,
             selling_price: parseFloat(p.selling_price) || 0,
-            quantity: parseInt(p.quantity) || 0,
+            quantity: qty,
             reorder_level: parseInt(p.reorder_level) || 10,
-            expiry_date: p.expiry_date || null
+            expiry_date: expiry
           })
+          if (qty > 0) {
+            insertBatch.run(info.lastInsertRowid, 'IMP-' + info.lastInsertRowid, qty, cost, expiry)
+          }
           count++
         } catch (e) {
           console.error('Row insert failed:', e.message)
@@ -404,7 +439,12 @@ function setupIpc() {
           reorder_level = @reorder_level, expiry_date = @expiry_date, updated_at = CURRENT_TIMESTAMP
       WHERE id = @id
     `)
-    return stmt.run({ ...product, id })
+    return stmt.run({
+      ...product,
+      id,
+      barcode: product.barcode && String(product.barcode).trim() !== '' ? String(product.barcode).trim() : null,
+      expiry_date: product.expiry_date || null
+    })
   })
 
   ipcMain.handle('db:deleteProduct', (_, id) => {
@@ -428,7 +468,7 @@ function setupIpc() {
     `)
 
     const deductStock = db.prepare(`
-      UPDATE products SET quantity = quantity - ? WHERE id = ?
+      UPDATE products SET quantity = quantity - ? WHERE id = ? AND quantity >= ?
     `)
 
     const getBatches = db.prepare(`
@@ -456,8 +496,11 @@ function setupIpc() {
       for (const item of items) {
         insertItem.run(saleId, item.id, item.name, item.quantity, item.selling_price, item.quantity * item.selling_price)
         
-        // 1. Deduct from global aggregate
-        deductStock.run(item.quantity, item.id)
+        // 1. Deduct from global aggregate safely
+        const stockUpdate = deductStock.run(item.quantity, item.id, item.quantity)
+        if (stockUpdate.changes === 0) {
+          throw new Error(`Insufficient stock for ${item.name}`)
+        }
 
         // 2. FEFO Batch Deduction
         let remainingToDeduct = item.quantity
@@ -487,8 +530,13 @@ function setupIpc() {
       insertAudit.run(cashier_id, 'SALE', `Processed sale ${receipt_number} for total ${total}`)
     })
 
-    transaction()
-    return { success: true, saleId, receipt_number }
+    try {
+      transaction()
+      return { success: true, saleId, receipt_number }
+    } catch (err) {
+      console.error('Sale transaction failed:', err)
+      return { success: false, error: err.message }
+    }
   })
 
   ipcMain.handle('db:getSalesHistory', () => {
@@ -563,14 +611,17 @@ function setupIpc() {
       FROM sales
       WHERE cashier_id = ? 
         AND is_voided = 0 
-        AND date(created_at) = date('now', 'localtime')
+        AND date(created_at, 'localtime') = date('now', 'localtime')
     `).get(cashierId)
 
     return stats
   })
 
   // --- HMO HANDLERS ---
-  ipcMain.handle('db:getHMOProviders', () => {
+  ipcMain.handle('db:getHMOProviders', (_, includeInactive = false) => {
+    if (includeInactive) {
+      return db.prepare('SELECT * FROM hmo_providers ORDER BY name ASC').all()
+    }
     return db.prepare('SELECT * FROM hmo_providers WHERE is_active = 1 ORDER BY name ASC').all()
   })
 
@@ -756,14 +807,14 @@ function setupIpc() {
         COALESCE(SUM(CASE WHEN payment_type = 'hmo' THEN total ELSE 0 END), 0) as hmoSales,
         COUNT(id) as totalTransactionsToday
       FROM sales 
-      WHERE date(created_at) = date('now', 'localtime') AND is_voided = 0
+      WHERE date(created_at, 'localtime') = date('now', 'localtime') AND is_voided = 0
     `).get()
     
     // For 30 day metrics in Reports:
     const monthSales = db.prepare(`
       SELECT COALESCE(SUM(total), 0) as totalSales
       FROM sales 
-      WHERE strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now', 'localtime') AND is_voided = 0
+      WHERE strftime('%Y-%m', created_at, 'localtime') = strftime('%Y-%m', 'now', 'localtime') AND is_voided = 0
     `).get()
 
     const monthCost = db.prepare(`
@@ -771,7 +822,7 @@ function setupIpc() {
       FROM sales s
       JOIN sale_items si ON s.id = si.sale_id
       JOIN products p ON si.product_id = p.id
-      WHERE strftime('%Y-%m', s.created_at) = strftime('%Y-%m', 'now', 'localtime') AND s.is_voided = 0
+      WHERE strftime('%Y-%m', s.created_at, 'localtime') = strftime('%Y-%m', 'now', 'localtime') AND s.is_voided = 0
     `).get()
 
     const lowStockCount = db.prepare(`
@@ -779,7 +830,7 @@ function setupIpc() {
     `).get().count
 
     const recentSales = db.prepare(`
-      SELECT * FROM sales ORDER BY created_at DESC LIMIT 5
+      SELECT * FROM sales WHERE is_voided = 0 ORDER BY created_at DESC LIMIT 5
     `).all()
 
     return {
@@ -818,16 +869,16 @@ function setupIpc() {
     // Group sales by day for the last 7 days for charting, split by payment type
     return db.prepare(`
       SELECT 
-        date(created_at) as date,
-        strftime('%w', created_at) as day_index,
+        date(created_at, 'localtime') as date,
+        strftime('%w', created_at, 'localtime') as day_index,
         SUM(CASE WHEN payment_type != 'hmo' THEN total ELSE 0 END) as cash,
         SUM(CASE WHEN payment_type = 'hmo' THEN total ELSE 0 END) as hmo,
         SUM(total) as revenue,
         COUNT(id) as transaction_count
       FROM sales
-      WHERE created_at >= date('now', '-7 days') AND is_voided = 0
-      GROUP BY date(created_at)
-      ORDER BY date(created_at) ASC
+      WHERE date(created_at, 'localtime') >= date('now', 'localtime', '-7 days') AND is_voided = 0
+      GROUP BY date(created_at, 'localtime')
+      ORDER BY date(created_at, 'localtime') ASC
     `).all()
   })
 
@@ -838,7 +889,7 @@ function setupIpc() {
              CAST(julianday(b.expiry_date) - julianday('now', 'localtime') AS INTEGER) as days_remaining
       FROM product_batches b 
       JOIN products p ON b.product_id = p.id 
-      WHERE b.quantity > 0 AND b.expiry_date <= date('now', '+90 days') 
+      WHERE p.is_active = 1 AND b.quantity > 0 AND b.expiry_date IS NOT NULL AND b.expiry_date <= date('now', 'localtime', '+90 days') 
       ORDER BY b.expiry_date ASC
     `).all()
   })

@@ -4,10 +4,12 @@ import toast from 'react-hot-toast'
 import { formatCurrency, formatDate } from '../../utils/formatters'
 import { motion, AnimatePresence } from 'framer-motion'
 import CsvPoMapperModal from './CsvPoMapperModal'
+import ConfirmModal from '../shared/ConfirmModal'
 
 export default function PurchaseOrdersTab() {
   const [pos, setPos] = useState([])
   const [showModal, setShowModal] = useState(false)
+  const [confirmModal, setConfirmModal] = useState({ isOpen: false, title: '', message: '', onConfirm: null })
   
   const [suppliers, setSuppliers] = useState([])
   const [products, setProducts] = useState([])
@@ -133,24 +135,39 @@ export default function PurchaseOrdersTab() {
     }
   }
 
-  const handleReceive = async (po) => {
-    if (window.confirm(`Receive PO ${po.po_number}? This will automatically add the ordered quantities into your active stock.`)) {
-      try {
-        const res = await window.api.db.receivePurchaseOrder(po.id)
-        if (res.success) {
-          toast.success('PO Received successfully! Stock updated.')
-          fetchData()
-        } else {
-          toast.error('Failed to receive PO: ' + res.error)
+  const handleReceive = (po) => {
+    setConfirmModal({
+      isOpen: true,
+      title: 'Receive Purchase Order',
+      message: `Receive PO ${po.po_number}? This will automatically add the ordered quantities into your active stock.`,
+      onConfirm: async () => {
+        setConfirmModal(prev => ({ ...prev, isOpen: false }))
+        try {
+          const res = await window.api.db.receivePurchaseOrder(po.id)
+          if (res.success) {
+            toast.success('PO Received successfully! Stock updated.')
+            fetchData()
+          } else {
+            toast.error('Failed to receive PO: ' + res.error)
+          }
+        } catch (err) {
+          toast.error('Network error receiving PO')
         }
-      } catch (err) {
-        toast.error('Network error receiving PO')
       }
-    }
+    })
   }
 
   return (
     <div className="flex flex-col h-full space-y-4">
+      <ConfirmModal
+        isOpen={confirmModal.isOpen}
+        title={confirmModal.title}
+        message={confirmModal.message}
+        onConfirm={confirmModal.onConfirm}
+        onCancel={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))}
+        confirmText="Receive Stock"
+        isDestructive={false}
+      />
       <div className="flex justify-end">
         <button onClick={() => { setFormData({supplier_id:'', items:[]}); setShowModal(true) }} className="flex items-center gap-2 px-4 py-2 bg-accent text-white rounded-lg hover:bg-emerald-600 font-bold shadow-sm">
           <Plus size={18} /> New Purchase Order
@@ -183,7 +200,7 @@ export default function PurchaseOrdersTab() {
                 </td>
                 <td className="p-4 text-right">
                   {po.status === 'pending' && (
-                    <button onClick={() => handleReceive(po)} className="px-3 py-1 bg-primary text-white text-xs font-bold rounded-md hover:bg-blue-900 transition-colors flex items-center gap-1 ml-auto">
+                    <button onClick={() => handleReceive(po)} className="px-3 py-1 bg-primary text-white text-xs font-bold rounded-md hover:bg-accent transition-colors flex items-center gap-1 ml-auto">
                       <CheckCircle size={14} /> Receive
                     </button>
                   )}
@@ -267,7 +284,7 @@ export default function PurchaseOrdersTab() {
                 </div>
                 <div className="flex gap-3">
                   <button onClick={() => setShowModal(false)} className="px-4 py-2 font-bold text-textMuted hover:text-textPrimary">Cancel</button>
-                  <button onClick={handleSubmit} className="px-6 py-2 bg-primary text-white rounded hover:bg-blue-900 font-bold">Generate PO</button>
+                  <button onClick={handleSubmit} className="px-6 py-2 bg-primary text-white rounded hover:bg-accent font-bold">Generate PO</button>
                 </div>
               </div>
             </motion.div>

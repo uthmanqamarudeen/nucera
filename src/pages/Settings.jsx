@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
-import { Save, UserPlus, Key, Trash2, Edit2, ShieldAlert, X, KeyRound, CheckCircle, Database, Users, LayoutList } from 'lucide-react'
+import { Save, UserPlus, Key, X } from 'lucide-react'
 import AnimatedPage from '../components/shared/AnimatedPage'
 import ConfirmModal from '../components/shared/ConfirmModal'
 import { motion, AnimatePresence } from 'framer-motion'
 import toast from 'react-hot-toast'
 import { useAuth } from '../store/authStore'
+import { setCurrencySymbol } from '../utils/formatters'
 
 export default function Settings() {
   const { license, checkLicense } = useAuth()
@@ -64,6 +65,10 @@ export default function Settings() {
     try {
       const res = await window.api.db.updateSettings(settingsForm)
       if (res.success) {
+        if (settingsForm.currency_symbol) {
+          setCurrencySymbol(settingsForm.currency_symbol)
+        }
+        window.dispatchEvent(new CustomEvent('settings-updated', { detail: settingsForm }))
         toast.success('Settings saved successfully!')
       } else {
         toast.error('Failed to save settings: ' + res.error)
@@ -169,7 +174,7 @@ export default function Settings() {
       title: 'Restore Database Backup',
       message: 'WARNING: Restoring a backup will OVERWRITE your current database. The app will restart automatically. Proceed?',
       onConfirm: async () => {
-        setConfirmModal({ ...confirmModal, isOpen: false })
+        setConfirmModal(prev => ({ ...prev, isOpen: false }))
         setIsRestoring(true)
         try {
           const res = await window.api.db.restore()
@@ -207,7 +212,7 @@ export default function Settings() {
           <button 
             disabled={isSavingSettings}
             onClick={handleSaveSettings}
-            className="flex items-center gap-2 px-6 py-2 bg-primary text-white rounded-lg hover:bg-blue-900 transition-colors font-bold shadow-sm disabled:opacity-50"
+            className="flex items-center gap-2 px-6 py-2 bg-primary text-white rounded-lg hover:bg-accent transition-colors font-bold shadow-sm disabled:opacity-50"
           >
             <Save size={18} />
             {isSavingSettings ? 'Saving...' : 'Save Changes'}
@@ -396,7 +401,7 @@ export default function Settings() {
                 <button 
                   onClick={handleBackup} 
                   disabled={isBackingUp}
-                  className="px-4 py-2 bg-primary text-white font-bold rounded-lg hover:bg-blue-900 disabled:opacity-50 transition-colors"
+                  className="px-4 py-2 bg-primary text-white font-bold rounded-lg hover:bg-accent disabled:opacity-50 transition-colors"
                 >
                   {isBackingUp ? 'Saving...' : 'Backup Database'}
                 </button>
@@ -451,7 +456,7 @@ export default function Settings() {
                 </div>
                 <div className="pt-4 flex justify-end gap-3">
                   <button type="button" onClick={() => setShowUserModal(false)} className="px-4 py-2 font-bold text-textMuted hover:text-textPrimary">Cancel</button>
-                  <button type="submit" className="px-6 py-2 bg-primary text-white rounded hover:bg-blue-900 font-bold">Save User</button>
+                  <button type="submit" className="px-6 py-2 bg-primary text-white rounded hover:bg-accent font-bold">Save User</button>
                 </div>
               </form>
             </motion.div>

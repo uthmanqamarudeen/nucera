@@ -19,7 +19,7 @@ export default function HMO() {
 
   const loadData = async () => {
     try {
-      const p = await window.api.db.getHMOProviders()
+      const p = await window.api.db.getHMOProviders(true)
       const r = await window.api.db.getHMOPayments()
       setProviders(p || [])
       setReconciliations(r || [])
@@ -256,7 +256,7 @@ export default function HMO() {
               </div>
               <div className="p-4 border-t border-border bg-gray-50 flex justify-end gap-3">
                 <button onClick={() => setShowModal(false)} className="px-4 py-2 font-bold text-textMuted hover:text-textPrimary transition-colors">Cancel</button>
-                <button type="submit" form="hmoForm" className="px-6 py-2 bg-primary text-white rounded hover:bg-blue-900 font-bold shadow-sm transition-colors">Save Provider</button>
+                <button type="submit" form="hmoForm" className="px-6 py-2 bg-primary text-white rounded hover:bg-accent font-bold shadow-sm transition-colors">Save Provider</button>
               </div>
             </motion.div>
           </div>

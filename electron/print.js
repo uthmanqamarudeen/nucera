@@ -2,6 +2,10 @@ import { ipcMain, BrowserWindow } from 'electron'
 
 export function setupPrinter() {
   ipcMain.handle('print:getPrinters', async () => {
+    const existingWin = BrowserWindow.getAllWindows()[0]
+    if (existingWin) {
+      return await existingWin.webContents.getPrintersAsync()
+    }
     const win = new BrowserWindow({ show: false })
     const printers = await win.webContents.getPrintersAsync()
     win.destroy()
@@ -96,18 +100,19 @@ function escapeHtml(value) {
 function generateReceiptHTML(data) {
   const { pharmacy_name, pharmacy_address, pharmacy_phone, receipt_footer, currency_symbol } = data.settings || {}
   const curr = escapeHtml(currency_symbol || '₦')
-  const { receipt_number, cashier_name, payment_type, items, subtotal, discount, total, patient_name, hmo_provider, date } = data
+  const { receipt_number, cashier_name, payment_type, items = [], subtotal = 0, discount = 0, total = 0, patient_name, hmo_provider, date } = data
 
   const itemsHtml = items.map(item => {
     const itemName = escapeHtml(item.name || item.product_name)
-    const itemPrice = item.selling_price !== undefined ? item.selling_price : item.unit_price
-    const itemTotal = item.quantity * itemPrice
+    const itemPrice = Number(item.selling_price !== undefined ? item.selling_price : item.unit_price) || 0
+    const qty = Number(item.quantity) || 0
+    const itemTotal = qty * itemPrice
     return `
       <tr class="item">
         <td colspan="4" style="text-align: left; padding-bottom: 2px;">${itemName}</td>
       </tr>
       <tr class="item-details">
-        <td>${item.quantity}</td>
+        <td>${qty}</td>
         <td>x</td>
         <td>${itemPrice.toLocaleString()}</td>
         <td style="text-align: right;">${itemTotal.toLocaleString()}</td>
@@ -201,19 +206,19 @@ function generateReceiptHTML(data) {
 function generateZReportHTML(data) {
   const curr = escapeHtml(data.settings?.currency_symbol || '₦')
   const { 
-    pharmacyName, address, phone, pcn,
-    cashierName, date, time, 
-    transactionCount, totalRevenue, cashRevenue, posRevenue, transferRevenue, hmoRevenue 
+    pharmacyName = '', address = '', phone = '', pcn = '',
+    cashierName = '', date = '', time = '', 
+    transactionCount = 0, totalRevenue = 0, cashRevenue = 0, posRevenue = 0, transferRevenue = 0, hmoRevenue = 0 
   } = data
 
-  const formatCurrency = (amount) => curr + parseFloat(amount).toLocaleString('en-US', { minimumFractionDigits: 2 })
+  const formatCurrency = (amount) => curr + (parseFloat(amount) || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })
 
   return `
     <!DOCTYPE html>
     <html>
     <head>
       <meta charset="utf-8">
-      <title>ZReport_${escapeHtml(date.replace(/\//g, '-'))}_${escapeHtml(cashierName)}</title>
+      <title>ZReport_${escapeHtml(String(date).replace(/\//g, '-'))}_${escapeHtml(cashierName)}</title>
       <style>
         body { font-family: 'Courier New', Courier, monospace; width: 300px; margin: 0; padding: 10px; font-size: 12px; color: #000; }
         .center { text-align: center; }

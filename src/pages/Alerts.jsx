@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react'
 import { AlertTriangle, Clock, Download, ShieldCheck } from 'lucide-react'
-import { formatCurrency, formatDate } from '../utils/formatters'
+import jsPDF from 'jspdf'
+import 'jspdf-autotable'
+import toast from 'react-hot-toast'
+import { formatDate } from '../utils/formatters'
 import AnimatedPage from '../components/shared/AnimatedPage'
 
 export default function Alerts() {
@@ -24,6 +27,35 @@ export default function Alerts() {
     }
   }
 
+  const exportPDF = () => {
+    const isExpiry = activeTab === 'expiry'
+    const rows = isExpiry ? expiryAlerts : stockAlerts
+    if (rows.length === 0) {
+      toast('No alerts to export')
+      return
+    }
+
+    const doc = new jsPDF()
+    doc.text(isExpiry ? 'Expiry Alerts Report' : 'Low Stock Alerts Report', 14, 15)
+
+    const head = isExpiry
+      ? [['Product', 'Quantity', 'Expiry Date', 'Days Remaining']]
+      : [['Product', 'Category', 'Current Stock', 'Reorder Level', 'Deficit']]
+
+    const body = isExpiry
+      ? expiryAlerts.map(a => [a.name, String(a.quantity), formatDate(a.expiry_date), `${a.days_remaining} days`])
+      : stockAlerts.map(a => [a.name, a.category || '-', String(a.current_stock), String(a.reorder_level), `-${a.deficit}`])
+
+    doc.autoTable({
+      head,
+      body,
+      startY: 20,
+      styles: { fontSize: 9 }
+    })
+    doc.save(`${isExpiry ? 'expiry' : 'low_stock'}_alerts_${new Date().toISOString().split('T')[0]}.pdf`)
+    toast.success('Alerts PDF exported')
+  }
+
   return (
     <AnimatedPage className="space-y-6 h-full flex flex-col">
       <div className="flex items-center justify-between">
@@ -31,7 +63,7 @@ export default function Alerts() {
           <AlertTriangle className="text-warning" size={28} />
           System Alerts
         </h2>
-        <button className="flex items-center gap-2 px-4 py-2 bg-white border border-border rounded-lg text-textPrimary hover:bg-gray-50 transition-colors font-medium shadow-sm">
+        <button onClick={exportPDF} className="flex items-center gap-2 px-4 py-2 bg-white border border-border rounded-lg text-textPrimary hover:bg-gray-50 transition-colors font-medium shadow-sm">
           <Download size={18} />
           Export PDF
         </button>
@@ -121,10 +153,10 @@ export default function Alerts() {
                       <td className="p-4 text-textMuted">{alert.category}</td>
                       <td className="p-4">
                         <span className="px-3 py-1 bg-red-100 text-danger rounded-full text-xs font-bold flex items-center w-max">
-                          {alert.quantity} / {alert.reorder_level} min
+                          {alert.current_stock} / {alert.reorder_level} min
                         </span>
                       </td>
-                      <td className="p-4 text-danger font-medium">-{alert.reorder_level - alert.quantity}</td>
+                      <td className="p-4 text-danger font-medium">-{alert.deficit}</td>
                     </tr>
                   ))}
                 </tbody>

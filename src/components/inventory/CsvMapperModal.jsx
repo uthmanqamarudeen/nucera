@@ -204,7 +204,7 @@ export default function CsvMapperModal({ isOpen, onClose, file, onComplete }) {
           <div className="p-4 border-t border-border bg-gray-50 flex justify-between items-center">
             <button onClick={onClose} className="px-4 py-2 font-bold text-textMuted hover:text-textPrimary transition-colors">Cancel</button>
             {step === 1 ? (
-              <button onClick={handleNext} className="px-6 py-2 bg-primary text-white rounded hover:bg-blue-900 font-bold shadow-sm transition-colors">Next: Preview</button>
+              <button onClick={handleNext} className="px-6 py-2 bg-primary text-white rounded hover:bg-accent font-bold shadow-sm transition-colors">Next: Preview</button>
             ) : (
               <div className="flex gap-3">
                 <button onClick={() => setStep(1)} className="px-4 py-2 font-bold text-textMuted hover:text-textPrimary transition-colors">Back</button>

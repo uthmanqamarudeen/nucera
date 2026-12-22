@@ -85,7 +85,7 @@ export default function Activation() {
             <button 
               type="submit" 
               disabled={isActivating || !license?.hardwareId} 
-              className="w-full py-3 bg-primary text-white rounded-lg hover:bg-blue-900 transition-colors font-bold shadow-sm disabled:opacity-50"
+              className="w-full py-3 bg-primary text-white rounded-lg hover:bg-accent transition-colors font-bold shadow-sm disabled:opacity-50"
             >
               {isActivating ? 'Verifying...' : 'Activate License'}
             </button>

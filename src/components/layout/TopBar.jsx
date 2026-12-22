@@ -23,7 +23,17 @@ export default function TopBar() {
     }
     fetchSettings()
 
-    return () => clearInterval(timer)
+    const handleSettingsUpdated = (e) => {
+      if (e.detail?.pharmacy_name) {
+        setPharmacyName(e.detail.pharmacy_name)
+      }
+    }
+    window.addEventListener('settings-updated', handleSettingsUpdated)
+
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('settings-updated', handleSettingsUpdated)
+    }
   }, [])
 
   return (

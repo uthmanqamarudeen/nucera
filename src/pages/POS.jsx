@@ -25,17 +25,30 @@ export default function POS() {
 
   const barcodeBufferRef = useRef('')
   const lastKeyTimeRef = useRef(0)
+  const productsRef = useRef(products)
+  productsRef.current = products
 
   const loadProducts = async () => {
     try {
-      const data = await window.api.db.getProducts()
-      setProducts(data)
-      const c = await window.api.db.getCustomers()
-      setCustomers(c)
-      const hmos = await window.api.db.getHMOProviders()
+      const [data, c, hmos] = await Promise.all([
+        window.api.db.getProducts(),
+        window.api.db.getCustomers(),
+        window.api.db.getHMOProviders()
+      ])
+      setProducts(data || [])
+      setCustomers(c || [])
       setHmoProviders(hmos || [])
     } catch (err) {
       toast.error('Failed to load data for POS')
+    }
+  }
+
+  const refreshProducts = async () => {
+    try {
+      const data = await window.api.db.getProducts()
+      setProducts(data || [])
+    } catch (err) {
+      console.error('Failed to refresh products', err)
     }
   }
 
@@ -63,7 +76,7 @@ export default function POS() {
         return
       }
 
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return
 
       const currentTime = Date.now()
       if (currentTime - lastKeyTimeRef.current > 500) {
@@ -72,7 +85,7 @@ export default function POS() {
       
       if (e.key === 'Enter') {
         if (barcodeBufferRef.current.length > 3) {
-          const scannedProduct = products.find(p => p.barcode === barcodeBufferRef.current)
+          const scannedProduct = productsRef.current.find(p => p.barcode === barcodeBufferRef.current)
           if (scannedProduct) {
             addToCart(scannedProduct)
             toast.success(`Scanned: ${scannedProduct.name}`)
@@ -90,7 +103,7 @@ export default function POS() {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [products])
+  }, [])
 
   const addToCart = (product) => {
     setCart(prevCart => {
@@ -115,6 +128,7 @@ export default function POS() {
 
   const updateQuantity = (id, newQty) => {
     const product = products.find(p => p.id === id)
+    if (!product) return
     if (newQty > product.quantity) {
       toast.error('Not enough stock available')
       return
@@ -200,7 +214,7 @@ export default function POS() {
         setDiscountType('percent')
         setSelectedHmoProviderId('')
         setHmoCardNumber('')
-        loadProducts() // Refresh stock levels
+        refreshProducts() // Refresh stock levels
         
         // Fetch settings for receipt
         const settings = await window.api.db.getSettings()
@@ -218,6 +232,8 @@ export default function POS() {
         if (!printResult.success) {
           toast.error('Printer error: ' + printResult.error)
         }
+      } else {
+        toast.error(result.error || 'Failed to record sale')
       }
     } catch (err) {
       toast.error('Failed to record sale')
