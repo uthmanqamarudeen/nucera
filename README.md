@@ -1,20 +1,137 @@
-# Nucera — Pharmacy POS, Batch Inventory & HMO Management Suite
+<div align="center">
+  <img src="src/assets/logo.png" alt="Nucera Logo" width="88" />
+  <h1>Nucera</h1>
+  <p><strong>Offline-First Pharmacy POS, FEFO Batch Inventory, Clinical CRM &amp; HMO Reconciliation Desktop Suite</strong></p>
 
-Nucera is an offline-first desktop ERP and Point of Sale (POS) application built for retail and clinical pharmacies using **Electron**, **React**, **Tailwind CSS**, and **encrypted SQLite**.
+  <p>
+    <img src="https://img.shields.io/badge/Electron-31-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron 31" />
+    <img src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 18" />
+    <img src="https://img.shields.io/badge/Tailwind_CSS-3.4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
+    <img src="https://img.shields.io/badge/SQLite-SQLCipher_AES-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite Encrypted" />
+    <img src="https://img.shields.io/badge/Licensing-Ed25519_HWID-10B981?style=flat-square" alt="Ed25519 Licensing" />
+    <img src="https://img.shields.io/badge/Platform-Windows_x64-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows x64" />
+  </p>
+
+  <p>
+    <a href="#overview">Overview</a> •
+    <a href="#system-architecture">Architecture</a> •
+    <a href="#core-modules">Core Modules</a> •
+    <a href="#security--licensing-model">Security &amp; Licensing</a> •
+    <a href="#database-schema">Database Schema</a> •
+    <a href="#getting-started">Getting Started</a>
+  </p>
+</div>
 
 ---
 
-## Key Features
+## Overview
 
-- **Point of Sale (POS):** High-speed checkout with barcode scanning, cart hold/resume, percentage or flat discounts (capped at 10%), multi-tender payment methods (`Cash`, `POS/Card`, `Transfer`, `HMO`), and native silent thermal receipt printing.
-- **FEFO Inventory & Procurement:** Multi-batch drug tracking using First-Expired-First-Out (FEFO) stock deduction on sales, supplier directory, purchase order creation/receiving, bulk CSV product import with column mapping, and PDF inventory export.
-- **HMO & Insurance Reconciliation:** Manage HMO providers, payment terms, credit sales ledgers, and pending/received reimbursement tracking.
-- **Clinical CRM & Loyalty:** Patient directory, prescription logs, clinical consultation notes, and automatic POS loyalty point accumulation.
-- **Analytics & Alerts:** 7-day revenue trends (Cash/General vs. HMO), 30-day depletion velocity forecasting, low-stock alerts, and expiry alerts (90-day window).
-- **Security & Operations:**
-  - Encrypted local SQLite storage (`better-sqlite3-multiple-ciphers`) with hardware-bound key derivation and migration fallback.
-  - Hardware-ID (HWID) license validation using Windows CIM (`Get-CimInstance`) with legacy WMIC/MAC fallbacks.
-  - Role-Based Access Control (`admin` and `cashier`), audit logging, transaction voiding with batch stock restoration, shift Z-Reports, and one-click encrypted database backup/restore.
+**Nucera** is a production-oriented, offline-first desktop Enterprise Resource Planning (ERP) and Point of Sale (POS) application engineered for retail and clinical pharmacies. Built on **Electron**, **React**, and **multi-cipher encrypted SQLite**, it is designed to run reliably on local Windows hardware with zero internet dependency, protecting patient records while eliminating checkout downtime.
+
+### Problems Solved
+- **Unreliable Connectivity at Checkout:** All inventory, clinical records, analytics, and sales transactions execute locally in transactional SQLite—no cloud latency or ISP outage downtime.
+- **Medication Expiry Shrinkage:** Tracks granular stock batches (`product_batches`) and enforces **FEFO (First-Expired, First-Out)** stock deduction on every sale, paired with a 90-day expiry alert pipeline.
+- **HMO & Insurance Leakage:** Routes HMO credit sales directly into a dedicated reimbursement ledger (`hmo_payments`) to separate collected cashflow from pending insurance claims.
+- **Data Exposure & Software Piracy:** Encrypts the local database using a hardware-derived key and verifies offline activation keys using **Ed25519** asymmetric cryptography.
+
+---
+
+## System Architecture
+
+Nucera enforces strict Electron process isolation between the React UI and privileged OS/database operations:
+
+```mermaid
+flowchart LR
+    subgraph Renderer["Renderer Process (React 18 + Tailwind + Vite)"]
+        UI["Pages: Dashboard, POS, Inventory, CRM, HMO, Alerts, Reports, Settings"]
+        Auth["AuthProvider & ProtectedRoute (RBAC)"]
+    end
+
+    subgraph Preload["Context-Isolated Bridge"]
+        IPC["electron/preload.js (window.api.*)"]
+    end
+
+    subgraph Main["Electron Main Process (V8 Bytecode)"]
+        DB["electron/db.js (SQLCipher + Transactions)"]
+        LIC["electron/license.js (HWID + Ed25519 / AES)"]
+        PRT["electron/print.js (Sandboxed Thermal Print)"]
+    end
+
+    subgraph OS["Local Storage & Hardware"]
+        SQL[("pharmdesk.sqlite (Encrypted WAL)")]
+        CIM["Windows CIM / WMIC / MAC"]
+        THM["Thermal / System Printers"]
+    end
+
+    UI --> Auth --> IPC
+    IPC -->|ipcRenderer.invoke| DB
+    IPC -->|ipcRenderer.invoke| LIC
+    IPC -->|ipcRenderer.invoke| PRT
+    DB <--> SQL
+    LIC <--> CIM
+    LIC <--> DB
+    PRT --> THM
+```
+
+---
+
+## Core Modules
+
+### 1. Enterprise Point of Sale (POS)
+- **Global Barcode Listener:** Captures hardware barcode scanner keystrokes from anywhere on the POS screen without requiring input focus, plus instant name/generic/barcode search.
+- **Multi-Cart Hold & Resume:** Park active customer carts mid-checkout and swap back seamlessly while serving the next customer.
+- **Controlled Discounting & Multi-Tender Checkout:** Supports percentage or flat discounts (enforced cap at `10%` of subtotal) across `Cash`, `POS/Card`, `Transfer`, and `HMO` payment types, with `F4` keyboard checkout.
+- **Atomic Stock & Batch Deduction:** Every checkout runs inside a single SQLite transaction that validates stock availability (`quantity >= ?`), deducts global stock, depletes earliest-expiring `product_batches` (FEFO), credits patient loyalty points (`1 pt / 100` spent), creates HMO receivable entries, and writes an `audit_logs` record.
+- **Silent Thermal Printing & Shift Z-Reports:** Prints formatted 80mm thermal receipts and per-cashier end-of-shift Z-Reports (`Cash`, `POS/Card`, `Transfer`, `HMO` breakdown) without OS print dialogs.
+
+### 2. FEFO Inventory, Procurement & Smart CSV Import
+- **Batch-Aware Stock Management:** Tracks active products (`50` items/page pagination), initializes `product_batches` on manual add or bulk import, and exports formatted PDF inventory reports (`jsPDF` + `jspdf-autotable`).
+- **Interactive CSV Bulk Onboarding (`CsvMapperModal`):** Parses arbitrary legacy spreadsheets via `PapaParse`, auto-matches headers, lets admins map required/optional columns with fallback defaults, and previews rows before transactional import.
+- **Procurement & Invoice Reconciliation (`PurchaseOrdersTab`, `CsvPoMapperModal`):** Manages suppliers and purchase orders (`PENDING` → `RECEIVED`). Supports uploading supplier CSV invoices, auto-matching against the catalog, linking unmatched items or creating new SKUs inline, and auto-creating new inventory batches upon PO receipt.
+
+### 3. HMO & Insurance Management
+- **Provider Directory:** Register, edit, activate/deactivate HMO providers with contact details, codes, and payment terms (`15`–`90` days). Deactivated providers remain editable in HMO Management while excluded from POS checkout selection.
+- **Payment Reconciliation Ledger:** Automatically logs pending HMO claims from POS sales and allows reconciling settlements (`pending` → `received` with timestamp).
+
+### 4. Clinical CRM & Patient Loyalty
+- **Patient Directory & Loyalty Tracking:** Registers patients and tracks earned loyalty points across POS visits.
+- **Prescriptions & Consultations:** Logs physician prescriptions (doctor, hospital/clinic, notes) and pharmacist consultation records (symptoms, diagnosis, treatment plan) linked to patient profiles.
+
+### 5. Business Intelligence, Forecasting & Alerts
+- **Executive Dashboard:** Displays today's revenue, HMO sales, transaction count, low-stock count, live 7-day revenue trend (`Cash/General` vs. `HMO` via `Recharts`), top 5 expiring items, and recent transactions.
+- **30-Day Depletion Forecasting (`Reports`):** Computes per-product daily sales velocity (`sold_last_30_days / 30.0`) and classifies inventory into `Depleted`, `Critical` (≤ 7 days), `Warning` (≤ 14 days), and `Safe`, with PDF export.
+- **Sales Ledger & Transaction Voiding:** View recent receipts, reprint receipts, and void mistaken transactions (Admin only)—atomically marking the sale voided, restoring product/batch quantities, and logging the void in `audit_logs`.
+- **Alerts Center (`Alerts`):** Dedicated **Expiry Alerts** (90-day lookahead with days-remaining badges) and **Low Stock Alerts** (deficit calculation) with live sidebar badge counts and PDF export.
+
+### 6. Administration & Disaster Recovery
+- **Role-Based Access Control (RBAC):** PIN-authenticated `admin` and `cashier` roles with user creation, PIN resets, and account activation/deactivation.
+- **Encrypted Backup & Restore:** Safe online `VACUUM INTO` database backups to external drives/USB and one-click atomic restore with automatic app relaunch.
+
+---
+
+## Security & Licensing Model
+
+| Mechanism | Implementation Details |
+| :--- | :--- |
+| **Encrypted Database** | `better-sqlite3-multiple-ciphers` encrypted with `SHA-256(HWID + MAIN_VITE_DB_SALT)`. Automatically migrates legacy MAC/fallback-encrypted databases via `PRAGMA rekey`. |
+| **Hardware Fingerprinting** | Derives a 16-character uppercase hex HWID from Windows CIM (`Win32_BaseBoard`, `Win32_Processor`, `Win32_DiskDrive`) via `execFileSync` (no shell injection), with legacy `wmic` and network MAC fallbacks. |
+| **Ed25519 Offline Licensing (`v2`)** | Verifies `NC2.<base64url-payload>.<base64url-sig>` keys offline using `crypto.verify` against an embedded SPKI `MAIN_VITE_LICENSE_PUBLIC_KEY`. The private signing key never ships in the client app—it resides solely in the private vendor **License Manager**. |
+| **Legacy Compatibility (`v1`)** | Optional AES-256-CBC key verification (`MAIN_VITE_LICENSE_KEY`, `MAIN_VITE_LICENSE_IV`, `MAIN_VITE_LICENSE_SALT`). Automatically disables public demo AES defaults as soon as `MAIN_VITE_LICENSE_PUBLIC_KEY` is configured. |
+| **Tamper & Rollback Defenses** | Expiration is derived strictly from the verified key payload (never trusted from the mutable `license_expiry` row), validated with strict calendar `YYYY-MM-DD` checks, and guarded by `last_seen_at` monotonic clock-rollback detection (24h tolerance). |
+| **Runtime & Build Hardening** | Strict Content Security Policy (`index.html`), context-isolated IPC (`preload.js`), sandboxed print windows with HTML escaping (`print.js`), ASAR integrity check (`verifyAsar`), V8 bytecode compilation (`main`/`preload`), and renderer JS obfuscation on production builds. |
+
+---
+
+## Database Schema
+
+All application data is persisted locally inside an encrypted SQLite database (`pharmdesk.sqlite` in Electron `userData`) across **15 relational tables**:
+
+- **Core & Auth:** `settings`, `users`, `audit_logs`
+- **Catalog & Stock:** `products`, `product_batches`
+- **POS & Sales:** `sales`, `sale_items`
+- **HMO & Billing:** `hmo_providers`, `hmo_payments`
+- **Procurement:** `suppliers`, `purchase_orders`, `purchase_order_items`
+- **Clinical & CRM:** `customers`, `prescriptions`, `consultations`
 
 ---
 
@@ -22,33 +139,41 @@ Nucera is an offline-first desktop ERP and Point of Sale (POS) application built
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Desktop Runtime** | Electron 31, Node.js, `electron-vite` |
-| **Frontend** | React 18, React Router 6, Tailwind CSS, Framer Motion, Lucide Icons |
-| **Charts & Exports** | Recharts, jsPDF, jsPDF-AutoTable, PapaParse |
-| **Database & Security** | `better-sqlite3-multiple-ciphers`, Ed25519 (`NC2.`) asymmetric license verification (with optional legacy AES-256-CBC fallback), V8 bytecode & JS obfuscation on build |
-| **Packaging** | `electron-builder` (Windows NSIS installer) |
+| **Desktop Shell & Build** | Electron 31, Node.js, `electron-vite` (bytecode plugin), `electron-builder` (NSIS x64) |
+| **Frontend UI & Motion** | React 18, React Router 6 (`HashRouter`), Tailwind CSS 3.4, Framer Motion, Lucide Icons, `react-hot-toast` |
+| **Data Visualization & Docs** | Recharts, jsPDF, jsPDF-AutoTable, PapaParse, `date-fns` |
+| **Persistence & Cryptography** | `better-sqlite3-multiple-ciphers`, Node.js `crypto` (Ed25519, AES-256-CBC, SHA-256), `javascript-obfuscator` |
 
 ---
 
 ## Project Structure
 
 ```text
-├── build/                  # Application icons and packaging assets
-├── docs/                   # QA & UAT test plans (TEST_PLAN.md)
-├── electron/               # Electron main process, preload bridge, DB, printing & licensing
-│   ├── main.js             # Window lifecycle & ASAR integrity verification
-│   ├── preload.js          # Context-isolated IPC bridge (window.api)
-│   ├── db.js               # Encrypted SQLite schema, transactions & IPC handlers
-│   ├── license.js          # Hardware ID fingerprinting & license key verification
-│   └── print.js            # Silent thermal receipt & Z-Report HTML printing
-├── samples/                # Sample CSV templates for bulk inventory & PO imports
-├── src/                    # React renderer application
-│   ├── components/         # Layout, inventory modals/tabs, and shared UI primitives
-│   ├── pages/              # Dashboard, POS, Inventory, Patients, HMO, Alerts, Reports, Settings
-│   ├── store/              # Auth & license context provider
-│   └── utils/              # Currency and date formatters
-├── electron.vite.config.js # Electron-Vite build & obfuscation config
-└── package.json
+├── build/                           # Application icon and Windows packaging assets
+├── docs/
+│   └── TEST_PLAN.md                 # End-to-end UAT & QA verification checklist
+├── electron/
+│   ├── main.js                      # BrowserWindow lifecycle, ASAR check & startup handling
+│   ├── preload.js                   # Context-isolated IPC bridge (window.api)
+│   ├── db.js                        # Encrypted SQLite schema, migrations & IPC handlers
+│   ├── license.js                   # CIM/WMIC/MAC HWID + Ed25519/AES license engine
+│   └── print.js                     # Sandboxed silent receipt & Z-Report printing
+├── samples/
+│   ├── legacy_inventory.csv         # Sample CSV for testing product bulk import mapper
+│   └── supplier_invoice.csv         # Sample CSV for testing PO invoice reconciliation
+├── src/
+│   ├── assets/                      # Bundled brand assets (logo.png)
+│   ├── components/
+│   │   ├── inventory/               # CsvMapperModal, CsvPoMapperModal, PurchaseOrdersTab, SuppliersTab
+│   │   ├── layout/                  # Sidebar (RBAC nav + Z-Report), TopBar (live pharmacy header)
+│   │   └── shared/                  # AnimatedPage, ConfirmModal, StatCard
+│   ├── pages/                       # Activation, Login, Dashboard, POS, Inventory, Patients, HMO, Alerts, Reports, Settings
+│   ├── store/                       # AuthProvider & license state context
+│   └── utils/                       # Currency & date formatting helpers
+├── .env.example                     # Safe environment variable template
+├── electron.vite.config.js          # Main/preload bytecode & renderer obfuscation config
+├── package.json                     # Dependencies, scripts & electron-builder config
+└── tailwind.config.js               # Custom color tokens & Outfit typography
 ```
 
 ---
@@ -56,48 +181,65 @@ Nucera is an offline-first desktop ERP and Point of Sale (POS) application built
 ## Getting Started
 
 ### Prerequisites
-- Node.js 18+ (tested with Node 22)
-- Windows 10/11 (for native thermal printing and Windows CIM hardware fingerprinting)
+- **Node.js** 18+ (tested on Node 22)
+- **Windows 10 / 11** (required for Windows CIM hardware fingerprinting and native silent printer spooling; `better-sqlite3-multiple-ciphers` builds natively for the host platform)
 
-### Installation
+### 1. Install Dependencies
 
 ```bash
 npm install
 ```
 
-### Environment Configuration (Optional for Local Dev)
-Copy `.env.example` to `.env` to customize encryption salts and license keys:
+### 2. Configure Environment Variables (Optional for Local Dev)
 
 ```bash
 cp .env.example .env
 ```
 
-> If `.env` is omitted, the app uses built-in demo defaults for local development.
+| Variable | Purpose | Notes |
+| :--- | :--- | :--- |
+| `MAIN_VITE_LICENSE_PUBLIC_KEY` | Ed25519 SPKI public key (single-line base64 or PEM) | Recommended for production (`NC2.` keys). Disables public demo AES defaults when set. |
+| `MAIN_VITE_LICENSE_KEY` | Legacy v1 32-byte AES-256-CBC key | Optional fallback for legacy `v1` keys. |
+| `MAIN_VITE_LICENSE_IV` | Legacy v1 16-byte AES initialization vector | Optional fallback for legacy `v1` keys. |
+| `MAIN_VITE_LICENSE_SALT` | Legacy v1 validation salt | Optional fallback for legacy `v1` keys. |
+| `MAIN_VITE_DB_SALT` | Salt mixed with HWID to derive the SQLite encryption key | Keep consistent across upgrades to preserve access to existing databases. |
 
-### Licensing Architecture
-- Nucera derives a 16-character Hardware ID (HWID) from Windows CIM system identifiers (`Win32_BaseBoard`, `Win32_Processor`, and `Win32_DiskDrive`) with WMIC and network MAC fallbacks.
-- **Recommended (`v2`):** Activation keys (`NC2.<payload>.<signature>`) are verified completely offline using **Ed25519 asymmetric signatures** against `MAIN_VITE_LICENSE_PUBLIC_KEY`. Only the public key is bundled in Nucera; the private signing key remains exclusively in the private **License Manager**.
-- **Legacy (`v1`):** Optional AES-256-CBC fallback verification (`MAIN_VITE_LICENSE_KEY`, `MAIN_VITE_LICENSE_IV`, `MAIN_VITE_LICENSE_SALT`). Once `MAIN_VITE_LICENSE_PUBLIC_KEY` is set, built-in demo AES defaults are disabled.
-- Expiration is always derived directly from the verified key payload (never trusted from the mutable SQLite `license_expiry` column), with basic monotonic clock-rollback detection (`last_seen_at`).
-- For security, the vendor-side **License Manager** utility used to issue production keys is maintained separately and intentionally excluded from this public repository.
+> If `.env` is omitted, Nucera falls back to safe demo defaults for local development.
 
-### Run in Development
+### 3. Run in Development
 
 ```bash
 npm run dev
 ```
 
-*Default seeded Admin PIN on a fresh database: `0000` (update immediately via **Settings**).*
+- **Default Seeded Admin PIN:** `0000` *(change immediately in **Settings → User Management**).*
+- **License Activation:** On a fresh database without an active license key, Nucera opens the **Activation** screen displaying your machine's 16-character Hardware ID.
 
-### Production Build
+### 4. Production Build & Windows Installer
 
 ```bash
-npm run build        # Build main, preload, and renderer bundles
-npm run build:win    # Build and package Windows NSIS installer into dist/
+npm run build        # Compiles main/preload to V8 bytecode and builds/obfuscates renderer into out/
+npm run build:win    # Runs production build and packages NSIS installer (.exe) into dist/
 ```
 
 ---
 
-## Verification & Documentation
-- Manual UAT checklist: [docs/TEST_PLAN.md](docs/TEST_PLAN.md)
-- Sample import CSVs: `samples/legacy_inventory.csv` and `samples/supplier_invoice.csv`
+## Testing & Sample Data
+
+- **QA / UAT Checklist:** Follow [docs/TEST_PLAN.md](docs/TEST_PLAN.md) to verify POS barcode scanning, FEFO batch deductions, CSV mapping, PO receiving, loyalty points, depletion forecasting, void stock restoration, and backup/restore.
+- **Sample Import Files:** Ready-to-test CSV templates are included in [`samples/legacy_inventory.csv`](samples/legacy_inventory.csv) and [`samples/supplier_invoice.csv`](samples/supplier_invoice.csv).
+
+---
+
+## Future Roadmap
+
+- [ ] Automated unit & integration test suite (`Vitest`) covering `license.js` cryptography and SQLite FEFO/void transactions
+- [ ] ESLint & Prettier configuration with GitHub Actions build verification
+- [ ] Multi-branch stock synchronization & cloud backup adapter (optional add-on)
+- [ ] Automated purchase order email dispatch to suppliers
+
+---
+
+## Author
+
+Built by **Glamour Studios** (`uthmanqamarudeen`).
