@@ -3,6 +3,7 @@ import { electronAPI } from '@electron-toolkit/preload'
 
 const api = {
   db: {
+    getBranding: () => ipcRenderer.invoke('db:getBranding'),
     getSettings: () => ipcRenderer.invoke('db:getSettings'),
     updateSettings: (settings) => ipcRenderer.invoke('db:updateSettings', settings),
     getProducts: () => ipcRenderer.invoke('db:getProducts'),
@@ -37,13 +38,17 @@ const api = {
     backup: () => ipcRenderer.invoke('db:backup'),
     restore: () => ipcRenderer.invoke('db:restore'),
     getSalesHistory: () => ipcRenderer.invoke('db:getSalesHistory'),
-    voidSale: (id, adminId) => ipcRenderer.invoke('db:voidSale', id, adminId),
+    voidSale: (id) => ipcRenderer.invoke('db:voidSale', id),
     generateZReport: (cashierId) => ipcRenderer.invoke('db:generateZReport', cashierId),
     getExpiryAlerts: () => ipcRenderer.invoke('db:getExpiryAlerts'),
     getStockAlerts: () => ipcRenderer.invoke('db:getStockAlerts')
   },
   auth: {
-    login: (pin) => ipcRenderer.invoke('auth:login', pin)
+    needsSetup: () => ipcRenderer.invoke('auth:needsSetup'),
+    getSession: () => ipcRenderer.invoke('auth:getSession'),
+    bootstrapAdmin: (data) => ipcRenderer.invoke('auth:bootstrapAdmin', data),
+    login: (pin) => ipcRenderer.invoke('auth:login', pin),
+    logout: () => ipcRenderer.invoke('auth:logout')
   },
   print: {
     receipt: (data) => ipcRenderer.invoke('print:receipt', data),

@@ -3,9 +3,26 @@ import { app, ipcMain, dialog } from 'electron'
 import { join } from 'path'
 import { createHash } from 'crypto'
 import fs from 'fs'
-import { networkInterfaces } from 'os'
 
 import { getHardwareId, getLegacyHardwareIds } from './license.js'
+import {
+  ALLOWED_SETTING_KEYS,
+  PUBLIC_BRANDING_KEYS,
+  clearSessionUser,
+  computeAuthoritativeSale,
+  getSessionUser,
+  hashPin,
+  registerIpcHandler,
+  sanitizeSettingsUpdate,
+  setSessionUser,
+  validatePinFormat,
+  verifyPin
+} from './security.js'
+
+const MAX_FAILED_PIN_ATTEMPTS = 5
+const LOGIN_LOCKOUT_MS = 30 * 1000
+let failedPinAttempts = 0
+let loginLockoutUntil = 0
 
 const DB_SALT =
   (import.meta.env && import.meta.env.MAIN_VITE_DB_SALT) ||
@@ -263,13 +280,7 @@ export function setupDb() {
     })()
   }
 
-  // Seed default admin if empty
-  const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get().count
-  if (userCount === 0) {
-    const pinHash = createHash('sha256').update('0000').digest('hex')
-    db.prepare('INSERT INTO users (name, role, pin) VALUES (?, ?, ?)')
-      .run('Administrator', 'admin', pinHash)
-  }
+  // Initial admin account is created interactively via auth:bootstrapAdmin when users table is empty (no default PIN seeded)
 
   try {
     db.exec('ALTER TABLE products ADD COLUMN is_active INTEGER DEFAULT 1')
@@ -287,22 +298,35 @@ export function setupDb() {
 }
 
 function setupIpc() {
-  ipcMain.handle('db:getSettings', () => {
-    const rows = db.prepare('SELECT key, value FROM settings').all()
+  registerIpcHandler(ipcMain, 'db:getBranding', () => {
+    const placeholders = PUBLIC_BRANDING_KEYS.map(() => '?').join(', ')
+    const rows = db.prepare(`SELECT key, value FROM settings WHERE key IN (${placeholders})`).all(...PUBLIC_BRANDING_KEYS)
+    const branding = {}
+    rows.forEach(r => { branding[r.key] = r.value })
+    return branding
+  })
+
+  registerIpcHandler(ipcMain, 'db:getSettings', () => {
+    const allowedKeys = Array.from(ALLOWED_SETTING_KEYS)
+    const placeholders = allowedKeys.map(() => '?').join(', ')
+    const rows = db.prepare(`SELECT key, value FROM settings WHERE key IN (${placeholders})`).all(...allowedKeys)
     const settings = {}
     rows.forEach(r => { settings[r.key] = r.value })
     return settings
   })
 
-  ipcMain.handle('db:updateSettings', (_, newSettings) => {
-    const updateStmt = db.prepare('UPDATE settings SET value = ? WHERE key = ?')
+  registerIpcHandler(ipcMain, 'db:updateSettings', (_, newSettings) => {
+    const sanitized = sanitizeSettingsUpdate(newSettings)
+    const updateStmt = db.prepare(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    )
     const transaction = db.transaction((settingsObj) => {
       for (const [key, value] of Object.entries(settingsObj)) {
         updateStmt.run(value, key)
       }
     })
     try {
-      transaction(newSettings)
+      transaction(sanitized)
       return { success: true }
     } catch (error) {
       console.error(error)
@@ -311,41 +335,139 @@ function setupIpc() {
   })
 
   // --- AUTH & USER HANDLERS ---
-  ipcMain.handle('auth:login', (_, pin) => {
-    const pinHash = createHash('sha256').update(pin).digest('hex')
-    const user = db.prepare('SELECT id, name, role FROM users WHERE pin = ? AND is_active = 1').get(pinHash)
-    if (user) {
-      return { success: true, user }
+  registerIpcHandler(ipcMain, 'auth:needsSetup', () => {
+    const count = db.prepare('SELECT COUNT(*) as count FROM users').get().count
+    return { needsSetup: count === 0 }
+  })
+
+  registerIpcHandler(ipcMain, 'auth:getSession', () => {
+    const count = db.prepare('SELECT COUNT(*) as count FROM users').get().count
+    return { user: getSessionUser(), needsSetup: count === 0 }
+  })
+
+  registerIpcHandler(ipcMain, 'auth:bootstrapAdmin', (_, { name, pin } = {}) => {
+    const cleanName = String(name || '').trim()
+    if (cleanName.length < 2) {
+      return { success: false, error: 'Administrator name must be at least 2 characters.' }
+    }
+    const pinCheck = validatePinFormat(pin)
+    if (!pinCheck.valid) {
+      return { success: false, error: pinCheck.error }
+    }
+
+    try {
+      const createdUser = db.transaction(() => {
+        const count = db.prepare('SELECT COUNT(*) as count FROM users').get().count
+        if (count > 0) {
+          throw new Error('Initial administrator setup has already been completed.')
+        }
+        const pinHash = hashPin(pinCheck.pin)
+        const info = db.prepare('INSERT INTO users (name, role, pin) VALUES (?, ?, ?)').run(cleanName, 'admin', pinHash)
+        const user = { id: Number(info.lastInsertRowid), name: cleanName, role: 'admin' }
+        db.prepare('INSERT INTO audit_logs (user_id, action, details) VALUES (?, ?, ?)').run(
+          user.id,
+          'BOOTSTRAP_ADMIN',
+          `Initial administrator created: ${cleanName}`
+        )
+        return user
+      })()
+
+      setSessionUser(createdUser)
+      failedPinAttempts = 0
+      loginLockoutUntil = 0
+      return { success: true, user: createdUser }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
+  })
+
+  registerIpcHandler(ipcMain, 'auth:login', (_, pin) => {
+    const now = Date.now()
+    if (now < loginLockoutUntil) {
+      const waitSeconds = Math.ceil((loginLockoutUntil - now) / 1000)
+      return { success: false, error: `Too many failed attempts. Try again in ${waitSeconds}s.` }
+    }
+
+    const pinStr = String(pin ?? '').trim()
+    if (!pinStr) {
+      return { success: false, error: 'PIN is required.' }
+    }
+
+    const activeUsers = db.prepare('SELECT id, name, role, pin FROM users WHERE is_active = 1').all()
+    for (const candidate of activeUsers) {
+      const verification = verifyPin(pinStr, candidate.pin)
+      if (verification.valid) {
+        if (verification.needsRehash) {
+          db.prepare('UPDATE users SET pin = ? WHERE id = ?').run(hashPin(pinStr), candidate.id)
+        }
+        failedPinAttempts = 0
+        loginLockoutUntil = 0
+        const sessionUser = setSessionUser({ id: candidate.id, name: candidate.name, role: candidate.role })
+        db.prepare('INSERT INTO audit_logs (user_id, action, details) VALUES (?, ?, ?)').run(
+          sessionUser.id,
+          'LOGIN',
+          `User ${sessionUser.name} signed in`
+        )
+        return { success: true, user: sessionUser }
+      }
+    }
+
+    failedPinAttempts += 1
+    if (failedPinAttempts >= MAX_FAILED_PIN_ATTEMPTS) {
+      loginLockoutUntil = now + LOGIN_LOCKOUT_MS
+      failedPinAttempts = 0
     }
     return { success: false, error: 'Invalid PIN or deactivated account' }
   })
 
-  ipcMain.handle('db:getUsers', () => {
+  registerIpcHandler(ipcMain, 'auth:logout', () => {
+    clearSessionUser()
+    return { success: true }
+  })
+
+  registerIpcHandler(ipcMain, 'db:getUsers', () => {
     return db.prepare('SELECT id, name, role, is_active FROM users ORDER BY name ASC').all()
   })
 
-  ipcMain.handle('db:addUser', (_, userData) => {
-    const { name, role, pin } = userData
-    const pinHash = createHash('sha256').update(pin).digest('hex')
+  registerIpcHandler(ipcMain, 'db:addUser', (_, userData) => {
+    const cleanName = String(userData?.name || '').trim()
+    const role = userData?.role === 'admin' ? 'admin' : 'cashier'
+    if (cleanName.length < 2) {
+      throw new Error('User name must be at least 2 characters.')
+    }
+    const pinHash = hashPin(userData?.pin)
     const stmt = db.prepare('INSERT INTO users (name, role, pin) VALUES (?, ?, ?)')
-    return stmt.run(name, role, pinHash)
+    return stmt.run(cleanName, role, pinHash)
   })
 
-  ipcMain.handle('db:resetPin', (_, id, newPin) => {
-    const pinHash = createHash('sha256').update(newPin).digest('hex')
+  registerIpcHandler(ipcMain, 'db:resetPin', (_, id, newPin) => {
+    const pinHash = hashPin(newPin)
     return db.prepare('UPDATE users SET pin = ? WHERE id = ?').run(pinHash, id)
   })
 
-  ipcMain.handle('db:toggleUserStatus', (_, id, is_active) => {
+  registerIpcHandler(ipcMain, 'db:toggleUserStatus', (_, id, is_active) => {
+    const activeUser = getSessionUser()
+    if (!is_active && activeUser && Number(id) === Number(activeUser.id)) {
+      throw new Error('Cannot deactivate your own active administrator account.')
+    }
+    if (!is_active) {
+      const target = db.prepare('SELECT role, is_active FROM users WHERE id = ?').get(id)
+      if (target?.role === 'admin' && target.is_active === 1) {
+        const remainingAdmins = db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'admin' AND is_active = 1 AND id != ?").get(id).count
+        if (remainingAdmins === 0) {
+          throw new Error('At least one active administrator account must remain.')
+        }
+      }
+    }
     return db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(is_active ? 1 : 0, id)
   })
 
   // --- INVENTORY HANDLERS ---
-  ipcMain.handle('db:getProducts', () => {
+  registerIpcHandler(ipcMain, 'db:getProducts', () => {
     return db.prepare('SELECT * FROM products WHERE is_active = 1 ORDER BY name ASC').all()
   })
 
-  ipcMain.handle('db:addProduct', (_, product) => {
+  registerIpcHandler(ipcMain, 'db:addProduct', (_, product) => {
     const insertProduct = db.prepare(`
       INSERT INTO products (name, generic_name, category, barcode, cost_price, selling_price, quantity, reorder_level, expiry_date)
       VALUES (@name, @generic_name, @category, @barcode, @cost_price, @selling_price, @quantity, @reorder_level, @expiry_date)
@@ -355,19 +477,22 @@ function setupIpc() {
       VALUES (?, ?, ?, ?, ?)
     `)
 
-    const qty = parseInt(product.quantity) || 0
-    const cost = parseFloat(product.cost_price) || 0
+    const qty = Math.max(0, parseInt(product.quantity, 10) || 0)
+    const cost = Math.max(0, parseFloat(product.cost_price) || 0)
+    const selling = Math.max(0, parseFloat(product.selling_price) || 0)
+    const reorder = Math.max(0, parseInt(product.reorder_level, 10) || 10)
     const cleanProduct = {
-      name: product.name,
+      name: String(product.name || '').trim(),
       generic_name: product.generic_name || '',
       category: product.category || 'Others',
       barcode: product.barcode && String(product.barcode).trim() !== '' ? String(product.barcode).trim() : null,
       cost_price: cost,
-      selling_price: parseFloat(product.selling_price) || 0,
+      selling_price: selling,
       quantity: qty,
-      reorder_level: parseInt(product.reorder_level) || 10,
+      reorder_level: reorder,
       expiry_date: product.expiry_date || null
     }
+    if (!cleanProduct.name) throw new Error('Product name is required.')
 
     return db.transaction(() => {
       const info = insertProduct.run(cleanProduct)
@@ -378,7 +503,7 @@ function setupIpc() {
     })()
   })
 
-  ipcMain.handle('db:bulkImportProducts', (_, products) => {
+  registerIpcHandler(ipcMain, 'db:bulkImportProducts', (_, products) => {
     const stmt = db.prepare(`
       INSERT INTO products (name, generic_name, category, barcode, cost_price, selling_price, quantity, reorder_level, expiry_date)
       VALUES (@name, @generic_name, @category, @barcode, @cost_price, @selling_price, @quantity, @reorder_level, @expiry_date)
@@ -396,18 +521,20 @@ function setupIpc() {
           continue
         }
         try {
-          const qty = parseInt(p.quantity) || 0
-          const cost = parseFloat(p.cost_price) || 0
+          const qty = Math.max(0, parseInt(p.quantity, 10) || 0)
+          const cost = Math.max(0, parseFloat(p.cost_price) || 0)
+          const selling = Math.max(0, parseFloat(p.selling_price) || 0)
+          const reorder = Math.max(0, parseInt(p.reorder_level, 10) || 10)
           const expiry = p.expiry_date || null
           const info = stmt.run({
-            name: p.name,
+            name: String(p.name).trim(),
             generic_name: p.generic_name || '',
             category: p.category || 'Others',
             barcode: p.barcode && String(p.barcode).trim() !== '' ? String(p.barcode).trim() : null,
             cost_price: cost,
-            selling_price: parseFloat(p.selling_price) || 0,
+            selling_price: selling,
             quantity: qty,
-            reorder_level: parseInt(p.reorder_level) || 10,
+            reorder_level: reorder,
             expiry_date: expiry
           })
           if (qty > 0) {
@@ -431,7 +558,7 @@ function setupIpc() {
     }
   })
 
-  ipcMain.handle('db:updateProduct', (_, id, product) => {
+  registerIpcHandler(ipcMain, 'db:updateProduct', (_, id, product) => {
     const stmt = db.prepare(`
       UPDATE products 
       SET name = @name, generic_name = @generic_name, category = @category, barcode = @barcode, 
@@ -442,21 +569,30 @@ function setupIpc() {
     return stmt.run({
       ...product,
       id,
+      cost_price: Math.max(0, parseFloat(product.cost_price) || 0),
+      selling_price: Math.max(0, parseFloat(product.selling_price) || 0),
+      quantity: Math.max(0, parseInt(product.quantity, 10) || 0),
+      reorder_level: Math.max(0, parseInt(product.reorder_level, 10) || 10),
       barcode: product.barcode && String(product.barcode).trim() !== '' ? String(product.barcode).trim() : null,
       expiry_date: product.expiry_date || null
     })
   })
 
-  ipcMain.handle('db:deleteProduct', (_, id) => {
+  registerIpcHandler(ipcMain, 'db:deleteProduct', (_, id) => {
     // Soft Delete
     return db.prepare('UPDATE products SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(id)
   })
 
   // --- SALES HANDLERS ---
-  ipcMain.handle('db:recordSale', (_, saleData) => {
-    const { payment_type, subtotal, discount, total, cashier_id, patient_name, customer_id, items, hmo_provider_id, hmo_card_number } = saleData
+  registerIpcHandler(ipcMain, 'db:recordSale', (_, saleData) => {
+    const sessionUser = getSessionUser()
+    const cashier_id = sessionUser.id
+    const customer_id = saleData?.customer_id ? parseInt(saleData.customer_id, 10) : null
+    const hmo_provider_id = saleData?.hmo_provider_id ? parseInt(saleData.hmo_provider_id, 10) : null
+    const hmo_card_number = saleData?.hmo_card_number ? String(saleData.hmo_card_number).trim() : null
     const receipt_number = 'REC-' + Date.now() + Math.floor(Math.random() * 1000)
 
+    const getProductById = db.prepare('SELECT id, name, selling_price, quantity, is_active FROM products WHERE id = ?')
     const insertSale = db.prepare(`
       INSERT INTO sales (receipt_number, payment_type, subtotal, discount, total, cashier_id, patient_name, hmo_provider_id, hmo_card_number)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -488,13 +624,44 @@ function setupIpc() {
     `)
 
     let saleId = null
+    let authoritativeSale = null
 
     const transaction = db.transaction(() => {
-      const info = insertSale.run(receipt_number, payment_type, subtotal, discount, total, cashier_id, patient_name, hmo_provider_id || null, hmo_card_number || null)
+      authoritativeSale = computeAuthoritativeSale(saleData, (productId) => getProductById.get(productId))
+
+      let resolvedPatientName = 'Walk-in'
+      if (authoritativeSale.payment_type === 'hmo') {
+        if (!hmo_provider_id) {
+          throw new Error('HMO Provider is required for HMO sales.')
+        }
+        const provider = db.prepare('SELECT id FROM hmo_providers WHERE id = ? AND is_active = 1').get(hmo_provider_id)
+        if (!provider) {
+          throw new Error('Selected HMO Provider is invalid or inactive.')
+        }
+        resolvedPatientName = 'HMO Patient'
+      } else if (customer_id) {
+        const customer = db.prepare('SELECT id, name FROM customers WHERE id = ?').get(customer_id)
+        if (!customer) {
+          throw new Error('Selected customer not found.')
+        }
+        resolvedPatientName = customer.name
+      }
+
+      const info = insertSale.run(
+        receipt_number,
+        authoritativeSale.payment_type,
+        authoritativeSale.subtotal,
+        authoritativeSale.discount,
+        authoritativeSale.total,
+        cashier_id,
+        resolvedPatientName,
+        authoritativeSale.payment_type === 'hmo' ? hmo_provider_id : null,
+        authoritativeSale.payment_type === 'hmo' ? hmo_card_number : null
+      )
       saleId = info.lastInsertRowid
 
-      for (const item of items) {
-        insertItem.run(saleId, item.id, item.name, item.quantity, item.selling_price, item.quantity * item.selling_price)
+      for (const item of authoritativeSale.items) {
+        insertItem.run(saleId, item.id, item.name, item.quantity, item.selling_price, item.line_total)
         
         // 1. Deduct from global aggregate safely
         const stockUpdate = deductStock.run(item.quantity, item.id, item.quantity)
@@ -513,33 +680,41 @@ function setupIpc() {
         }
       }
 
-      if (customer_id) {
+      if (customer_id && authoritativeSale.payment_type !== 'hmo') {
         // Give 1 point for every 100 spent
-        const pointsEarned = Math.floor(total / 100)
+        const pointsEarned = Math.floor(authoritativeSale.total / 100)
         if (pointsEarned > 0) updateLoyalty.run(pointsEarned, customer_id)
       }
 
-      if (payment_type === 'hmo' && hmo_provider_id) {
+      if (authoritativeSale.payment_type === 'hmo' && hmo_provider_id) {
         const insertHmoPayment = db.prepare(`
           INSERT INTO hmo_payments (hmo_provider_id, amount, period_start, period_end, status)
           VALUES (?, ?, date('now', 'localtime'), date('now', 'localtime'), 'pending')
         `)
-        insertHmoPayment.run(hmo_provider_id, total)
+        insertHmoPayment.run(hmo_provider_id, authoritativeSale.total)
       }
 
-      insertAudit.run(cashier_id, 'SALE', `Processed sale ${receipt_number} for total ${total}`)
+      insertAudit.run(cashier_id, 'SALE', `Processed sale ${receipt_number} for total ${authoritativeSale.total}`)
     })
 
     try {
       transaction()
-      return { success: true, saleId, receipt_number }
+      return {
+        success: true,
+        saleId,
+        receipt_number,
+        sale: {
+          ...authoritativeSale,
+          cashier_name: sessionUser.name
+        }
+      }
     } catch (err) {
       console.error('Sale transaction failed:', err)
       return { success: false, error: err.message }
     }
   })
 
-  ipcMain.handle('db:getSalesHistory', () => {
+  registerIpcHandler(ipcMain, 'db:getSalesHistory', () => {
     const sales = db.prepare(`
       SELECT s.*, u.name as cashier_name
       FROM sales s
@@ -556,8 +731,8 @@ function setupIpc() {
     }))
   })
 
-  ipcMain.handle('db:voidSale', (_, saleId, adminId) => {
-    // A void must reverse stock deductions, deduct loyalty points, and mark as voided.
+  registerIpcHandler(ipcMain, 'db:voidSale', (_, saleId) => {
+    const sessionUser = getSessionUser()
     const sale = db.prepare('SELECT * FROM sales WHERE id = ?').get(saleId)
     if (!sale || sale.is_voided === 1) return { success: false, error: 'Sale not found or already voided' }
 
@@ -587,7 +762,7 @@ function setupIpc() {
           insertNewBatch.run(item.product_id, 'RESTORE-' + saleId, item.quantity, prod?.cost_price || 0, prod?.expiry_date || null)
         }
       }
-      insertAudit.run(adminId || 1, 'VOID_SALE', `Voided sale ${sale.receipt_number}`)
+      insertAudit.run(sessionUser.id, 'VOID_SALE', `Voided sale ${sale.receipt_number}`)
     })
 
     try {
@@ -598,7 +773,13 @@ function setupIpc() {
     }
   })
 
-  ipcMain.handle('db:generateZReport', (_, cashierId) => {
+  registerIpcHandler(ipcMain, 'db:generateZReport', (_, requestedCashierId) => {
+    const sessionUser = getSessionUser()
+    const targetCashierId =
+      sessionUser.role === 'admin' && Number.isInteger(Number(requestedCashierId))
+        ? Number(requestedCashierId)
+        : sessionUser.id
+
     // Calculates shift totals for today for this specific cashier
     const stats = db.prepare(`
       SELECT 
@@ -612,20 +793,20 @@ function setupIpc() {
       WHERE cashier_id = ? 
         AND is_voided = 0 
         AND date(created_at, 'localtime') = date('now', 'localtime')
-    `).get(cashierId)
+    `).get(targetCashierId)
 
     return stats
   })
 
   // --- HMO HANDLERS ---
-  ipcMain.handle('db:getHMOProviders', (_, includeInactive = false) => {
+  registerIpcHandler(ipcMain, 'db:getHMOProviders', (_, includeInactive = false) => {
     if (includeInactive) {
       return db.prepare('SELECT * FROM hmo_providers ORDER BY name ASC').all()
     }
     return db.prepare('SELECT * FROM hmo_providers WHERE is_active = 1 ORDER BY name ASC').all()
   })
 
-  ipcMain.handle('db:addHMOProvider', (_, provider) => {
+  registerIpcHandler(ipcMain, 'db:addHMOProvider', (_, provider) => {
     const stmt = db.prepare(`
       INSERT INTO hmo_providers (name, code, contact_person, phone, email, payment_terms)
       VALUES (@name, @code, @contact_person, @phone, @email, @payment_terms)
@@ -633,7 +814,7 @@ function setupIpc() {
     return stmt.run(provider)
   })
 
-  ipcMain.handle('db:updateHMOProvider', (_, id, provider) => {
+  registerIpcHandler(ipcMain, 'db:updateHMOProvider', (_, id, provider) => {
     const stmt = db.prepare(`
       UPDATE hmo_providers 
       SET name = @name, code = @code, contact_person = @contact_person, phone = @phone, email = @email, payment_terms = @payment_terms, is_active = @is_active
@@ -642,7 +823,7 @@ function setupIpc() {
     return stmt.run({ ...provider, id })
   })
 
-  ipcMain.handle('db:getHMOPayments', () => {
+  registerIpcHandler(ipcMain, 'db:getHMOPayments', () => {
     return db.prepare(`
       SELECT p.*, h.name as provider 
       FROM hmo_payments p 
@@ -651,7 +832,7 @@ function setupIpc() {
     `).all()
   })
 
-  ipcMain.handle('db:recordHMOPayment', (_, paymentId) => {
+  registerIpcHandler(ipcMain, 'db:recordHMOPayment', (_, paymentId) => {
     const stmt = db.prepare(`
       UPDATE hmo_payments 
       SET status = 'received', received_date = CURRENT_TIMESTAMP 
@@ -661,11 +842,11 @@ function setupIpc() {
   })
 
   // --- PROCUREMENT HANDLERS ---
-  ipcMain.handle('db:getSuppliers', () => {
+  registerIpcHandler(ipcMain, 'db:getSuppliers', () => {
     return db.prepare('SELECT * FROM suppliers ORDER BY name ASC').all()
   })
 
-  ipcMain.handle('db:addSupplier', (_, supplier) => {
+  registerIpcHandler(ipcMain, 'db:addSupplier', (_, supplier) => {
     const stmt = db.prepare(`
       INSERT INTO suppliers (name, contact_person, phone, email, address)
       VALUES (@name, @contact_person, @phone, @email, @address)
@@ -673,7 +854,7 @@ function setupIpc() {
     return stmt.run(supplier)
   })
 
-  ipcMain.handle('db:getPurchaseOrders', () => {
+  registerIpcHandler(ipcMain, 'db:getPurchaseOrders', () => {
     return db.prepare(`
       SELECT p.*, s.name as supplier_name 
       FROM purchase_orders p
@@ -682,21 +863,44 @@ function setupIpc() {
     `).all()
   })
 
-  ipcMain.handle('db:createPurchaseOrder', (_, poData) => {
-    const { supplier_id, total_amount, items } = poData
+  registerIpcHandler(ipcMain, 'db:createPurchaseOrder', (_, poData) => {
+    const supplier_id = Number(poData?.supplier_id)
+    const items = Array.isArray(poData?.items) ? poData.items : []
+    if (!Number.isInteger(supplier_id) || supplier_id <= 0 || items.length === 0) {
+      return { success: false, error: 'Valid supplier and at least one item are required.' }
+    }
+
     const po_number = 'PO-' + Date.now() + Math.floor(Math.random() * 1000)
 
     let poId = null
     const transaction = db.transaction(() => {
+      let computedTotal = 0
+      const cleanItems = items.map(item => {
+        const product_id = Number(item.product_id)
+        const quantity = Number(item.quantity)
+        const expected_cost = Number(item.expected_cost)
+        if (!Number.isInteger(product_id) || product_id <= 0) {
+          throw new Error('Invalid product in purchase order.')
+        }
+        if (!Number.isInteger(quantity) || quantity <= 0) {
+          throw new Error('Purchase order item quantity must be a positive whole number.')
+        }
+        if (!Number.isFinite(expected_cost) || expected_cost < 0) {
+          throw new Error('Purchase order cost cannot be negative.')
+        }
+        computedTotal = Number((computedTotal + quantity * expected_cost).toFixed(2))
+        return { product_id, quantity, expected_cost }
+      })
+
       const info = db.prepare(`
         INSERT INTO purchase_orders (po_number, supplier_id, total_amount) VALUES (?, ?, ?)
-      `).run(po_number, supplier_id, total_amount)
+      `).run(po_number, supplier_id, computedTotal)
       poId = info.lastInsertRowid
 
       const insertItem = db.prepare(`
         INSERT INTO purchase_order_items (po_id, product_id, quantity, expected_cost) VALUES (?, ?, ?, ?)
       `)
-      for (const item of items) {
+      for (const item of cleanItems) {
         insertItem.run(poId, item.product_id, item.quantity, item.expected_cost)
       }
     })
@@ -709,7 +913,7 @@ function setupIpc() {
     }
   })
 
-  ipcMain.handle('db:receivePurchaseOrder', (_, po_id) => {
+  registerIpcHandler(ipcMain, 'db:receivePurchaseOrder', (_, po_id) => {
     const transaction = db.transaction(() => {
       const po = db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(po_id)
       if (!po || po.status === 'received') throw new Error('PO not found or already received')
@@ -746,19 +950,19 @@ function setupIpc() {
   })
 
   // --- CLINICAL & CRM HANDLERS ---
-  ipcMain.handle('db:getCustomers', () => {
+  registerIpcHandler(ipcMain, 'db:getCustomers', () => {
     return db.prepare('SELECT * FROM customers ORDER BY name ASC').all()
   })
 
-  ipcMain.handle('db:addCustomer', (_, customer) => {
+  registerIpcHandler(ipcMain, 'db:addCustomer', (_, customer) => {
     const stmt = db.prepare(`
       INSERT INTO customers (name, phone, email, points)
-      VALUES (@name, @phone, @email, @points)
+      VALUES (@name, @phone, @email, 0)
     `)
-    return stmt.run({ ...customer, points: customer.points || 0 })
+    return stmt.run(customer)
   })
 
-  ipcMain.handle('db:getPrescriptions', (_, customer_id) => {
+  registerIpcHandler(ipcMain, 'db:getPrescriptions', (_, customer_id) => {
     if (customer_id) {
       return db.prepare('SELECT * FROM prescriptions WHERE customer_id = ? ORDER BY created_at DESC').all(customer_id)
     }
@@ -770,7 +974,7 @@ function setupIpc() {
     `).all()
   })
 
-  ipcMain.handle('db:addPrescription', (_, rx) => {
+  registerIpcHandler(ipcMain, 'db:addPrescription', (_, rx) => {
     const stmt = db.prepare(`
       INSERT INTO prescriptions (customer_id, doctor_name, hospital, notes)
       VALUES (@customer_id, @doctor_name, @hospital, @notes)
@@ -778,7 +982,7 @@ function setupIpc() {
     return stmt.run(rx)
   })
 
-  ipcMain.handle('db:getConsultations', (_, customer_id) => {
+  registerIpcHandler(ipcMain, 'db:getConsultations', (_, customer_id) => {
     if (customer_id) {
       return db.prepare('SELECT * FROM consultations WHERE customer_id = ? ORDER BY created_at DESC').all(customer_id)
     }
@@ -791,16 +995,17 @@ function setupIpc() {
     `).all()
   })
 
-  ipcMain.handle('db:addConsultation', (_, log) => {
+  registerIpcHandler(ipcMain, 'db:addConsultation', (_, log) => {
+    const sessionUser = getSessionUser()
     const stmt = db.prepare(`
       INSERT INTO consultations (customer_id, pharmacist_id, symptoms, diagnosis, treatment_plan)
       VALUES (@customer_id, @pharmacist_id, @symptoms, @diagnosis, @treatment_plan)
     `)
-    return stmt.run(log)
+    return stmt.run({ ...log, pharmacist_id: sessionUser.id })
   })
 
   // --- REPORTS & DASHBOARD HANDLERS ---
-  ipcMain.handle('db:getDashboardStats', () => {
+  registerIpcHandler(ipcMain, 'db:getDashboardStats', () => {
     const stats = db.prepare(`
       SELECT 
         COALESCE(SUM(total), 0) as totalSales,
@@ -845,7 +1050,7 @@ function setupIpc() {
     }
   })
 
-  ipcMain.handle('db:getDepletionForecast', () => {
+  registerIpcHandler(ipcMain, 'db:getDepletionForecast', () => {
     // Calculates average daily sales for each product over the last 30 days
     // Then divides current stock by average daily sales to get days until depletion.
     return db.prepare(`
@@ -865,7 +1070,7 @@ function setupIpc() {
     `).all()
   })
 
-  ipcMain.handle('db:getSalesAnalytics', () => {
+  registerIpcHandler(ipcMain, 'db:getSalesAnalytics', () => {
     // Group sales by day for the last 7 days for charting, split by payment type
     return db.prepare(`
       SELECT 
@@ -883,7 +1088,7 @@ function setupIpc() {
   })
 
   // --- ALERTS HANDLERS ---
-  ipcMain.handle('db:getExpiryAlerts', () => {
+  registerIpcHandler(ipcMain, 'db:getExpiryAlerts', () => {
     return db.prepare(`
       SELECT b.id, p.name, p.category, b.quantity, b.expiry_date, 
              CAST(julianday(b.expiry_date) - julianday('now', 'localtime') AS INTEGER) as days_remaining
@@ -894,7 +1099,7 @@ function setupIpc() {
     `).all()
   })
 
-  ipcMain.handle('db:getStockAlerts', () => {
+  registerIpcHandler(ipcMain, 'db:getStockAlerts', () => {
     return db.prepare(`
       SELECT id, name, category, quantity as current_stock, reorder_level, (reorder_level - quantity) as deficit 
       FROM products 
@@ -904,8 +1109,7 @@ function setupIpc() {
   })
 
   // --- DATA MANAGEMENT (BACKUP & RESTORE) ---
-  ipcMain.handle('db:backup', async () => {
-    const dbPath = join(app.getPath('userData'), 'pharmdesk.sqlite')
+  registerIpcHandler(ipcMain, 'db:backup', async () => {
     const defaultPath = join(app.getPath('documents'), `pharmdesk_backup_${new Date().toISOString().replace(/[:.]/g, '-')}.sqlite`)
     
     const { canceled, filePath } = await dialog.showSaveDialog({
@@ -927,7 +1131,7 @@ function setupIpc() {
     return { success: false, canceled: true }
   })
 
-  ipcMain.handle('db:restore', async () => {
+  registerIpcHandler(ipcMain, 'db:restore', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
       title: 'Restore Database Backup',
       properties: ['openFile'],
@@ -937,13 +1141,26 @@ function setupIpc() {
     if (!canceled && filePaths.length > 0) {
       const dbPath = join(app.getPath('userData'), 'pharmdesk.sqlite')
       const sourcePath = filePaths[0]
+      let testDb = null
       try {
+        // Verify backup can be decrypted with current hardware key and contains expected schema
+        const activeKey = createHash('sha256').update(getActiveHardwareId() + DB_SALT).digest('hex')
+        testDb = new Database(sourcePath, { readonly: true })
+        testDb.pragma(`key = '${activeKey}'`)
+        const usersTable = testDb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get()
+        testDb.close()
+        testDb = null
+        if (!usersTable) {
+          return { success: false, error: 'Selected file is not a valid Nucera database backup.' }
+        }
+
         db.close() // Close current connection
         fs.copyFileSync(sourcePath, dbPath) // Overwrite DB
         app.relaunch() // Restart app to load new DB
         app.exit(0)
         return { success: true }
       } catch(err) {
+        if (testDb) try { testDb.close() } catch { /* ignore */ }
         return { success: false, error: err.message }
       }
     }

@@ -1,7 +1,8 @@
 import { ipcMain, BrowserWindow } from 'electron'
+import { registerIpcHandler } from './security.js'
 
 export function setupPrinter() {
-  ipcMain.handle('print:getPrinters', async () => {
+  registerIpcHandler(ipcMain, 'print:getPrinters', async () => {
     const existingWin = BrowserWindow.getAllWindows()[0]
     if (existingWin) {
       return await existingWin.webContents.getPrintersAsync()
@@ -12,7 +13,7 @@ export function setupPrinter() {
     return printers
   })
 
-  ipcMain.handle('print:receipt', async (_, receiptData) => {
+  registerIpcHandler(ipcMain, 'print:receipt', async (_, receiptData) => {
     return new Promise((resolve) => {
       let printWindow = new BrowserWindow({
         show: false,
@@ -52,7 +53,7 @@ export function setupPrinter() {
     })
   })
 
-  ipcMain.handle('print:zReport', async (_, data) => {
+  registerIpcHandler(ipcMain, 'print:zReport', async (_, data) => {
     return new Promise((resolve) => {
       let printWindow = new BrowserWindow({
         show: false,
