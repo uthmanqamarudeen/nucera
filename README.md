@@ -4,6 +4,8 @@
   <p><strong>Offline-First Pharmacy POS, FEFO Batch Inventory, Clinical CRM &amp; HMO Reconciliation Desktop Suite</strong></p>
 
   <p>
+    <img src="https://img.shields.io/github/actions/workflow/status/uthmanqamarudeen/nucera/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Build" />
+    <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
     <img src="https://img.shields.io/badge/Electron-31-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron 31" />
     <img src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 18" />
     <img src="https://img.shields.io/badge/Tailwind_CSS-3.4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
@@ -118,6 +120,9 @@ flowchart LR
 | **Ed25519 Offline Licensing (`v2`)** | Verifies `NC2.<base64url-payload>.<base64url-sig>` keys offline using `crypto.verify` against an embedded SPKI `MAIN_VITE_LICENSE_PUBLIC_KEY`. The private signing key never ships in the client app—it resides solely in the private vendor **License Manager**. |
 | **Legacy Compatibility (`v1`)** | Optional AES-256-CBC key verification (`MAIN_VITE_LICENSE_KEY`, `MAIN_VITE_LICENSE_IV`, `MAIN_VITE_LICENSE_SALT`). Automatically disables public demo AES defaults as soon as `MAIN_VITE_LICENSE_PUBLIC_KEY` is configured. |
 | **Tamper & Rollback Defenses** | Expiration is derived strictly from the verified key payload (never trusted from the mutable `license_expiry` row), validated with strict calendar `YYYY-MM-DD` checks, and guarded by `last_seen_at` monotonic clock-rollback detection (24h tolerance). |
+| **Role-Based Access Control** | Interactive first-run **Initial Administrator Setup** (zero default/shared PINs). PINs hashed with per-user random 16-byte salts via `crypto.scryptSync` and verified with `timingSafeEqual` + 30s lockout after 5 failed attempts. |
+| **Main-Process IPC Policy** | Every `ipcMain` channel is registered through `registerIpcHandler()` in `electron/security.js` against an explicit `PUBLIC` / `AUTH` / `ADMIN` policy matrix (`CWE-862` protection). |
+| **Authoritative POS Math** | `db:recordSale` and `db:createPurchaseOrder` ignore client-supplied prices, totals, and user IDs, recomputing totals from catalog prices and enforcing the `10%` discount cap inside SQLite transactions (`CWE-602` protection). |
 | **Runtime & Build Hardening** | Strict Content Security Policy (`index.html`), context-isolated IPC (`preload.js`), sandboxed print windows with HTML escaping (`print.js`), ASAR integrity check (`verifyAsar`), V8 bytecode compilation (`main`/`preload`), and renderer JS obfuscation on production builds. |
 
 ---
@@ -155,9 +160,14 @@ All application data is persisted locally inside an encrypted SQLite database (`
 ├── electron/
 │   ├── main.js                      # BrowserWindow lifecycle, ASAR check & startup handling
 │   ├── preload.js                   # Context-isolated IPC bridge (window.api)
+│   ├── security.js                  # IPC RBAC policy matrix, scrypt PIN auth & sale validation
 │   ├── db.js                        # Encrypted SQLite schema, migrations & IPC handlers
-│   ├── license.js                   # CIM/WMIC/MAC HWID + Ed25519/AES license engine
+│   ├── license.js                   # CIM/WMIC/MAC HWID fingerprinting & IPC handlers
+│   ├── licenseCore.js               # Pure Ed25519 / legacy AES verification & clock checks
 │   └── print.js                     # Sandboxed silent receipt & Z-Report printing
+├── scripts/
+│   └── security-check.mjs           # Automated pre-push static security & CWE gate
+├── tests/                           # Vitest unit & security test suite
 ├── samples/
 │   ├── legacy_inventory.csv         # Sample CSV for testing product bulk import mapper
 │   └── supplier_invoice.csv         # Sample CSV for testing PO invoice reconciliation
@@ -212,20 +222,25 @@ cp .env.example .env
 npm run dev
 ```
 
-- **Default Seeded Admin PIN:** `0000` *(change immediately in **Settings → User Management**).*
+- **First-Run Administrator Setup:** On a fresh database, Nucera presents an **Initial Administrator Setup** screen so you define your own Admin name and 4–8 digit PIN (no shared default PIN is ever seeded).
 - **License Activation:** On a fresh database without an active license key, Nucera opens the **Activation** screen displaying your machine's 16-character Hardware ID.
 
-### 4. Production Build & Windows Installer
+### 4. Verification, Security Gate & Production Build
 
 ```bash
-npm run build        # Compiles main/preload to V8 bytecode and builds/obfuscates renderer into out/
-npm run build:win    # Runs production build and packages NSIS installer (.exe) into dist/
+npm run lint            # ESLint static checks across Electron, React & tests
+npm run security:check  # Pre-push CWE-862 / CWE-1392 / CWE-602 security gate
+npm test                # Run Vitest unit & security test suite
+npm run verify          # Run lint + security gate + tests + production build
+npm run build           # Compile main/preload to V8 bytecode and bundle renderer into out/
+npm run build:win       # Run production build and package NSIS installer (.exe) into dist/
 ```
 
 ---
 
 ## Testing & Sample Data
 
+- **Automated Tests & Security Gate:** Run `npm run verify` locally (also enforced via `.githooks/pre-push` and `.github/workflows/ci.yml`).
 - **QA / UAT Checklist:** Follow [docs/TEST_PLAN.md](docs/TEST_PLAN.md) to verify POS barcode scanning, FEFO batch deductions, CSV mapping, PO receiving, loyalty points, depletion forecasting, void stock restoration, and backup/restore.
 - **Sample Import Files:** Ready-to-test CSV templates are included in [`samples/legacy_inventory.csv`](samples/legacy_inventory.csv) and [`samples/supplier_invoice.csv`](samples/supplier_invoice.csv).
 
@@ -233,13 +248,11 @@ npm run build:win    # Runs production build and packages NSIS installer (.exe) 
 
 ## Future Roadmap
 
-- [ ] Automated unit & integration test suite (`Vitest`) covering `license.js` cryptography and SQLite FEFO/void transactions
-- [ ] ESLint & Prettier configuration with GitHub Actions build verification
 - [ ] Multi-branch stock synchronization & cloud backup adapter (optional add-on)
 - [ ] Automated purchase order email dispatch to suppliers
 
 ---
 
-## Author
+## License & Author
 
-Built by **Glamour Studios** (`uthmanqamarudeen`).
+Licensed under the [MIT License](LICENSE). Built by **Glamour Studios** (`uthmanqamarudeen`).
