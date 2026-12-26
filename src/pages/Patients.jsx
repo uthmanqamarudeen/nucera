@@ -21,7 +21,7 @@ export default function Patients() {
   const [rxData, setRxData] = useState({ customer_id: '', doctor_name: '', hospital: '', notes: '' })
   
   // Consultation Form
-  const [consultData, setConsultData] = useState({ customer_id: '', pharmacist_id: 1, symptoms: '', diagnosis: '', treatment_plan: '' })
+  const [consultData, setConsultData] = useState({ customer_id: '', symptoms: '', diagnosis: '', treatment_plan: '' })
 
   useEffect(() => {
     fetchData()

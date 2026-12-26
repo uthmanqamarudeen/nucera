@@ -186,18 +186,13 @@ export default function POS() {
 
     const saleData = {
       payment_type: paymentType,
-      subtotal,
-      discount,
-      total,
-      cashier_id: user?.id || 1, // fallback if no user
-      patient_name: paymentType === 'hmo' ? 'HMO Patient' : (selectedCustomerId ? customers.find(c => c.id === parseInt(selectedCustomerId))?.name : 'Walk-in'),
-      customer_id: selectedCustomerId ? parseInt(selectedCustomerId) : null,
-      hmo_provider_id: selectedHmoProviderId ? parseInt(selectedHmoProviderId) : null,
+      discount_type: discountType,
+      discount_value: Number(discountValue) || 0,
+      customer_id: selectedCustomerId ? parseInt(selectedCustomerId, 10) : null,
+      hmo_provider_id: selectedHmoProviderId ? parseInt(selectedHmoProviderId, 10) : null,
       hmo_card_number: hmoCardNumber,
       items: cart.map(item => ({
         id: item.id,
-        name: item.name,
-        selling_price: item.selling_price,
         quantity: item.quantity
       }))
     }
@@ -219,11 +214,17 @@ export default function POS() {
         // Fetch settings for receipt
         const settings = await window.api.db.getSettings()
         
-        // Trigger thermal print silently
+        // Trigger thermal print silently using authoritative server-computed totals
+        const authoritativeSale = result.sale || {}
         const printData = {
-          ...saleData,
+          payment_type: authoritativeSale.payment_type || saleData.payment_type,
+          subtotal: authoritativeSale.subtotal ?? subtotal,
+          discount: authoritativeSale.discount ?? discount,
+          total: authoritativeSale.total ?? total,
+          items: authoritativeSale.items || cart,
+          patient_name: paymentType === 'hmo' ? 'HMO Patient' : (selectedCustomerId ? customers.find(c => c.id === parseInt(selectedCustomerId, 10))?.name : 'Walk-in'),
           receipt_number: result.receipt_number,
-          cashier_name: user?.name || 'Administrator',
+          cashier_name: authoritativeSale.cashier_name || user?.name || 'Staff',
           date: new Date().toLocaleString(),
           settings
         }

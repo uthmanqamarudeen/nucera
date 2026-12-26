@@ -10,14 +10,14 @@ export default function TopBar() {
     
     // Fetch pharmacy name from settings if API available
     const fetchSettings = async () => {
-      if (window.api && window.api.db) {
+      if (window.api?.db?.getBranding) {
         try {
-          const settings = await window.api.db.getSettings()
-          if (settings.pharmacy_name) {
-            setPharmacyName(settings.pharmacy_name)
+          const branding = await window.api.db.getBranding()
+          if (branding.pharmacy_name) {
+            setPharmacyName(branding.pharmacy_name)
           }
         } catch (error) {
-          console.error("Failed to load settings", error)
+          console.error("Failed to load branding", error)
         }
       }
     }

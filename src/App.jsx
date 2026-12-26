@@ -55,10 +55,10 @@ const AppRoutes = () => {
   useEffect(() => {
     const loadGlobalSettings = async () => {
       try {
-        if (window.api && window.api.db) {
-          const settings = await window.api.db.getSettings()
-          if (settings?.currency_symbol) {
-            setCurrencySymbol(settings.currency_symbol)
+        if (window.api?.db?.getBranding) {
+          const branding = await window.api.db.getBranding()
+          if (branding?.currency_symbol) {
+            setCurrencySymbol(branding.currency_symbol)
           }
         }
       } catch (err) {

@@ -83,7 +83,7 @@ export default function Reports() {
       message: 'Are you sure you want to void this sale? This will return stock and deduct revenue.',
       onConfirm: async () => {
         setConfirmModal(prev => ({ ...prev, isOpen: false }))
-        const res = await window.api.db.voidSale(sale.id, user.id)
+        const res = await window.api.db.voidSale(sale.id)
         if (res.success) {
           toast.success('Sale voided successfully')
           loadData()
