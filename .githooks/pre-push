@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "Running pre-push verification (lint, security gate, tests, build)..."
+npm run verify
+STATUS=$?
+if [ $STATUS -ne 0 ]; then
+  echo "Pre-push verification failed. Push aborted."
+  exit $STATUS
+fi
